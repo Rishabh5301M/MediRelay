@@ -1,0 +1,79 @@
+export type Language = 'en' | 'hi' | 'or';
+
+export type CarrierType = 'bus' | 'commuter' | 'van' | 'health_worker';
+
+export type OrderStatus =
+  | 'REFILL_REQUESTED'
+  | 'PHARMACY_PACKED'
+  | 'ASSIGNED'
+  | 'PICKED_UP'
+  | 'DELIVERED'
+  | 'FALLBACK_COURIER';
+
+export type EscrowStatus = 'HELD' | 'RELEASED' | 'REFUNDED';
+
+export type PrescriptionSource = 'Repeat Rx' | 'e-Sanjeevani';
+
+export interface HouseholdRecord {
+  id: string;
+  village_name: string;
+  ward: string;
+  head_name: string;
+  phone: string;
+}
+
+export interface HouseholdMedicineRecord {
+  id: string;
+  household_id: string;
+  medicine_name: string;
+  condition: string;
+  days_left: number;
+  total_days: number;
+  prescription_id: string;
+  auto_refill_enabled: boolean;
+}
+
+export interface RouteRecord {
+  id: string;
+  carrier_name: string;
+  carrier_type: CarrierType;
+  village_name: string;
+  eta_hours: number;
+  reliability_score: number;
+  max_capacity: number;
+  current_load: number;
+  base_fee_inr: number;
+  verified_id: boolean;
+}
+
+export interface OrderRecord {
+  id: string;
+  package_code: string;
+  household_id: string;
+  ward: string;
+  medicine_name: string;
+  is_generic_jan_aushadhi: boolean;
+  prescription_source: PrescriptionSource;
+  status: OrderStatus;
+  assigned_route_id: string | null;
+  batch_id: string | null;
+  qr_seal_token: string | null;
+  delivery_otp: string | null;
+  escrow_status: EscrowStatus;
+  fee_inr: number;
+  surge_level: number;
+  packed_photo_timestamp: string | null;
+  created_at: string;
+}
+
+export interface CustodyLogRow {
+  id: string;
+  order_id: string;
+  package_code: string;
+  event_type: 'PACKED' | 'PICKED_UP' | 'DELIVERED';
+  actor_role: string;
+  timestamp: string;
+  payload_json: string;
+  prev_hash: string;
+  curr_hash: string;
+}
