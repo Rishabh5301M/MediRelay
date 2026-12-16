@@ -1,25 +1,24 @@
--- Dawa Saathi: Prescription-to-Village Medicine Supply Chain (Khurda / Nayagarh Corridor, Odisha)
--- Run this script once in the Supabase SQL Editor.
+-- MediRelay: Last-Mile Rural Medicine Supply Network
+-- Run this script once in your Supabase SQL Editor.
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
--- Drop existing tables cleanly if re-running
 DROP TABLE IF EXISTS custody_logs CASCADE;
 DROP TABLE IF EXISTS orders CASCADE;
 DROP TABLE IF EXISTS household_medicines CASCADE;
 DROP TABLE IF EXISTS routes CASCADE;
 DROP TABLE IF EXISTS households CASCADE;
 
--- 1. Households
+-- 1. Residents / Households
 CREATE TABLE households (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   village_name TEXT NOT NULL,
-  ward TEXT NOT NULL,
+  zone TEXT NOT NULL,
   head_name TEXT NOT NULL,
   phone TEXT NOT NULL
 );
 
--- 2. Household Chronic-Care Medicines
+-- 2. Chronic-Care Medicines
 CREATE TABLE household_medicines (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   household_id UUID NOT NULL REFERENCES households(id) ON DELETE CASCADE,
@@ -31,17 +30,18 @@ CREATE TABLE household_medicines (
   auto_refill_enabled BOOLEAN NOT NULL DEFAULT TRUE
 );
 
--- 3. Community & Transit Routes (LAccMI Bus, Commuters, Milk Vans, ASHA Workers)
+-- 3. Community & Transit Carriers
 CREATE TABLE routes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   carrier_name TEXT NOT NULL,
   carrier_type TEXT NOT NULL CHECK (carrier_type IN ('bus', 'commuter', 'van', 'health_worker')),
+  origin_location TEXT NOT NULL DEFAULT 'Metro Central',
   village_name TEXT NOT NULL,
   eta_hours NUMERIC(4,2) NOT NULL,
   reliability_score NUMERIC(3,2) NOT NULL CHECK (reliability_score >= 0 AND reliability_score <= 1),
   max_capacity INTEGER NOT NULL,
   current_load INTEGER NOT NULL DEFAULT 0,
-  base_fee_inr INTEGER NOT NULL,
+  base_fee_usd NUMERIC(6,2) NOT NULL DEFAULT 3.00,
   verified_id BOOLEAN NOT NULL DEFAULT TRUE
 );
 
@@ -50,25 +50,27 @@ CREATE TABLE orders (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   package_code TEXT NOT NULL UNIQUE,
   household_id UUID NOT NULL REFERENCES households(id) ON DELETE CASCADE,
-  ward TEXT NOT NULL,
+  zone TEXT NOT NULL,
   medicine_name TEXT NOT NULL,
-  is_generic_jan_aushadhi BOOLEAN NOT NULL DEFAULT FALSE,
-  prescription_source TEXT NOT NULL CHECK (prescription_source IN ('Repeat Rx', 'e-Sanjeevani')),
+  is_generic_equivalent BOOLEAN NOT NULL DEFAULT FALSE,
+  prescription_source TEXT NOT NULL CHECK (prescription_source IN ('Repeat Rx', 'Telehealth e-Rx')),
   status TEXT NOT NULL CHECK (status IN (
     'REFILL_REQUESTED',
     'PHARMACY_PACKED',
     'ASSIGNED',
     'PICKED_UP',
     'DELIVERED',
-    'FALLBACK_COURIER'
+    'FALLBACK_COURIER',
+    'DAMAGED_REFUNDED'
   )),
   assigned_route_id UUID REFERENCES routes(id) ON DELETE SET NULL,
   batch_id TEXT,
   qr_seal_token TEXT,
   delivery_otp TEXT,
   escrow_status TEXT NOT NULL DEFAULT 'HELD' CHECK (escrow_status IN ('HELD', 'RELEASED', 'REFUNDED')),
-  fee_inr INTEGER NOT NULL DEFAULT 35,
+  fee_usd NUMERIC(6,2) NOT NULL DEFAULT 3.00,
   surge_level INTEGER NOT NULL DEFAULT 0,
+  sealed_photo_url TEXT,
   packed_photo_timestamp TEXT,
   created_at TEXT NOT NULL
 );
@@ -78,7 +80,7 @@ CREATE TABLE custody_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
   package_code TEXT NOT NULL,
-  event_type TEXT NOT NULL CHECK (event_type IN ('PACKED', 'PICKED_UP', 'DELIVERED')),
+  event_type TEXT NOT NULL CHECK (event_type IN ('PACKED', 'PICKED_UP', 'DELIVERED', 'DAMAGED_REFUND')),
   actor_role TEXT NOT NULL,
   timestamp TEXT NOT NULL,
   payload_json TEXT NOT NULL,
@@ -86,7 +88,7 @@ CREATE TABLE custody_logs (
   curr_hash TEXT NOT NULL
 );
 
--- Disable RLS on all 5 tables so the publishable key works smoothly for the hackathon demo
+-- Disable RLS on all 5 tables so the publishable key works smoothly for the demo
 ALTER TABLE households DISABLE ROW LEVEL SECURITY;
 ALTER TABLE household_medicines DISABLE ROW LEVEL SECURITY;
 ALTER TABLE routes DISABLE ROW LEVEL SECURITY;
@@ -99,41 +101,41 @@ GRANT ALL ON TABLE routes TO anon, authenticated;
 GRANT ALL ON TABLE orders TO anon, authenticated;
 GRANT ALL ON TABLE custody_logs TO anon, authenticated;
 
--- ==========================================
--- SEED DATA: Kuspalla Village, Khurda (Odisha)
--- ==========================================
+-- ==========================================================
+-- SEED DATA: Metro Central -> Pine Valley, Oakridge, Riverbend
+-- ==========================================================
 
-INSERT INTO households (id, village_name, ward, head_name, phone) VALUES
-  ('10000000-0000-4000-8000-000000000101', 'Kuspalla, Khurda', 'Ward 1', 'Subash Behera', '+91 94370 11201'),
-  ('10000000-0000-4000-8000-000000000102', 'Kuspalla, Khurda', 'Ward 1', 'Laxmi Nayak', '+91 94370 11202'),
-  ('10000000-0000-4000-8000-000000000103', 'Kuspalla, Khurda', 'Ward 2', 'Krushna Swain', '+91 94370 11203'),
-  ('10000000-0000-4000-8000-000000000104', 'Kuspalla, Khurda', 'Ward 2', 'Pramila Das', '+91 94370 11204'),
-  ('10000000-0000-4000-8000-000000000105', 'Kuspalla, Khurda', 'Ward 3', 'Bipin Mohanty', '+91 94370 11205'),
-  ('10000000-0000-4000-8000-000000000106', 'Kuspalla, Khurda', 'Ward 3', 'Sabita Panda', '+91 94370 11206');
+INSERT INTO households (id, village_name, zone, head_name, phone) VALUES
+  ('10000000-0000-4000-8000-000000000101', 'Pine Valley', 'Zone 1', 'Elena Vance', '+1 (555) 234-8910'),
+  ('10000000-0000-4000-8000-000000000102', 'Pine Valley', 'Zone 1', 'Marcus Cole', '+1 (555) 234-8911'),
+  ('10000000-0000-4000-8000-000000000103', 'Oakridge', 'Zone 2', 'Clara Chen', '+1 (555) 391-4402'),
+  ('10000000-0000-4000-8000-000000000104', 'Oakridge', 'Zone 2', 'Samuel Brooks', '+1 (555) 391-4403'),
+  ('10000000-0000-4000-8000-000000000105', 'Riverbend', 'Zone 3', 'Priya Nair', '+1 (555) 482-7714'),
+  ('10000000-0000-4000-8000-000000000106', 'Riverbend', 'Zone 3', 'Arthur Pendelton', '+1 (555) 482-7715');
 
 INSERT INTO household_medicines (id, household_id, medicine_name, condition, days_left, total_days, prescription_id, auto_refill_enabled) VALUES
-  ('40000000-0000-4000-8000-000000000401', '10000000-0000-4000-8000-000000000101', 'Amlodipine 5mg', 'Hypertension', 3, 30, 'RX-KHD-2026-101', TRUE),
-  ('40000000-0000-4000-8000-000000000402', '10000000-0000-4000-8000-000000000101', 'Atorvastatin 10mg', 'Cholesterol', 4, 30, 'RX-KHD-2026-102', TRUE),
-  ('40000000-0000-4000-8000-000000000403', '10000000-0000-4000-8000-000000000102', 'Levothyroxine 50mcg', 'Hypothyroidism', 4, 30, 'RX-KHD-2026-103', TRUE),
-  ('40000000-0000-4000-8000-000000000404', '10000000-0000-4000-8000-000000000103', 'Metformin 500mg', 'Type 2 Diabetes', 6, 30, 'RX-KHD-2026-104', TRUE),
-  ('40000000-0000-4000-8000-000000000405', '10000000-0000-4000-8000-000000000104', 'Losartan 50mg', 'Hypertension', 14, 30, 'RX-KHD-2026-105', TRUE),
-  ('40000000-0000-4000-8000-000000000406', '10000000-0000-4000-8000-000000000105', 'Metformin 500mg', 'Type 2 Diabetes', 3, 30, 'RX-KHD-2026-106', TRUE),
-  ('40000000-0000-4000-8000-000000000407', '10000000-0000-4000-8000-000000000105', 'Glimepiride 1mg', 'Type 2 Diabetes', 18, 30, 'RX-KHD-2026-107', TRUE),
-  ('40000000-0000-4000-8000-000000000408', '10000000-0000-4000-8000-000000000106', 'Amlodipine 5mg', 'Hypertension', 5, 30, 'RX-KHD-2026-108', TRUE);
+  ('40000000-0000-4000-8000-000000000401', '10000000-0000-4000-8000-000000000101', 'Amlodipine 5mg', 'Hypertension', 3, 30, 'RX-MTR-2026-101', TRUE),
+  ('40000000-0000-4000-8000-000000000402', '10000000-0000-4000-8000-000000000101', 'Atorvastatin 10mg', 'Cholesterol', 4, 30, 'RX-MTR-2026-102', TRUE),
+  ('40000000-0000-4000-8000-000000000403', '10000000-0000-4000-8000-000000000102', 'Levothyroxine 50mcg', 'Hypothyroidism', 4, 30, 'RX-MTR-2026-103', TRUE),
+  ('40000000-0000-4000-8000-000000000404', '10000000-0000-4000-8000-000000000103', 'Metformin 500mg', 'Type 2 Diabetes', 6, 30, 'RX-MTR-2026-104', TRUE),
+  ('40000000-0000-4000-8000-000000000405', '10000000-0000-4000-8000-000000000104', 'Losartan 50mg', 'Hypertension', 14, 30, 'RX-MTR-2026-105', TRUE),
+  ('40000000-0000-4000-8000-000000000406', '10000000-0000-4000-8000-000000000105', 'Metformin 500mg', 'Type 2 Diabetes', 3, 30, 'RX-MTR-2026-106', TRUE),
+  ('40000000-0000-4000-8000-000000000407', '10000000-0000-4000-8000-000000000105', 'Glimepiride 1mg', 'Type 2 Diabetes', 18, 30, 'RX-MTR-2026-107', TRUE),
+  ('40000000-0000-4000-8000-000000000408', '10000000-0000-4000-8000-000000000106', 'Amlodipine 5mg', 'Hypertension', 5, 30, 'RX-MTR-2026-108', TRUE);
 
-INSERT INTO routes (id, carrier_name, carrier_type, village_name, eta_hours, reliability_score, max_capacity, current_load, base_fee_inr, verified_id) VALUES
-  ('20000000-0000-4000-8000-000000000201', 'LAccMI Bus #OD-02-4412', 'bus', 'Kuspalla, Khurda', 1.50, 0.96, 15, 3, 35, TRUE),
-  ('20000000-0000-4000-8000-000000000202', 'Ramesh (Daily Commuter)', 'commuter', 'Kuspalla, Khurda', 1.20, 0.91, 6, 1, 40, TRUE),
-  ('20000000-0000-4000-8000-000000000203', 'Milk Van #14', 'van', 'Kuspalla, Khurda', 2.00, 0.94, 12, 4, 30, TRUE),
-  ('20000000-0000-4000-8000-000000000204', 'ASHA Worker Visit (Mamata Devi)', 'health_worker', 'Kuspalla, Khurda', 2.50, 0.98, 5, 1, 35, TRUE),
-  ('20000000-0000-4000-8000-000000000205', 'Suresh (Khurda-Nayagarh Auto)', 'commuter', 'Kuspalla, Khurda', 1.80, 0.86, 8, 2, 50, TRUE);
+INSERT INTO routes (id, carrier_name, carrier_type, origin_location, village_name, eta_hours, reliability_score, max_capacity, current_load, base_fee_usd, verified_id) VALUES
+  ('20000000-0000-4000-8000-000000000201', 'County Transit Bus #402', 'bus', 'Metro Central', 'Pine Valley', 1.50, 0.96, 15, 3, 3.00, TRUE),
+  ('20000000-0000-4000-8000-000000000202', 'Alex Rivera (Daily Commuter)', 'commuter', 'Metro Central', 'Pine Valley', 1.20, 0.92, 6, 1, 3.50, TRUE),
+  ('20000000-0000-4000-8000-000000000203', 'Valley Dairy Van #14', 'van', 'Metro Central', 'Oakridge', 2.00, 0.94, 12, 4, 3.00, TRUE),
+  ('20000000-0000-4000-8000-000000000204', 'Rural Health Van', 'health_worker', 'Metro Central', 'Riverbend', 2.20, 0.98, 8, 2, 3.00, TRUE),
+  ('20000000-0000-4000-8000-000000000205', 'Jordan Lee (Regional Commuter)', 'commuter', 'Metro Central', 'Riverbend', 1.40, 0.89, 6, 1, 4.00, TRUE);
 
-INSERT INTO orders (id, package_code, household_id, ward, medicine_name, is_generic_jan_aushadhi, prescription_source, status, assigned_route_id, batch_id, qr_seal_token, delivery_otp, escrow_status, fee_inr, surge_level, packed_photo_timestamp, created_at) VALUES
-  ('30000000-0000-4000-8000-000000000301', 'PKG-101', '10000000-0000-4000-8000-000000000101', 'Ward 1', 'Amlodipine 5mg', FALSE, 'Repeat Rx', 'REFILL_REQUESTED', NULL, NULL, NULL, NULL, 'HELD', 35, 0, NULL, '2026-12-15T06:15:00.000Z'),
-  ('30000000-0000-4000-8000-000000000302', 'PKG-102', '10000000-0000-4000-8000-000000000105', 'Ward 3', 'Metformin 500mg', TRUE, 'Repeat Rx', 'REFILL_REQUESTED', NULL, NULL, NULL, NULL, 'HELD', 35, 0, NULL, '2026-12-15T06:25:00.000Z'),
-  ('30000000-0000-4000-8000-000000000303', 'PKG-103', '10000000-0000-4000-8000-000000000103', 'Ward 2', 'Metformin 500mg', TRUE, 'Repeat Rx', 'PHARMACY_PACKED', NULL, NULL, 'SEAL-KSP-103-9A7C', '3914', 'HELD', 35, 0, '2026-12-15T07:05:00.000Z', '2026-12-15T06:40:00.000Z'),
-  ('30000000-0000-4000-8000-000000000304', 'PKG-104', '10000000-0000-4000-8000-000000000106', 'Ward 3', 'Amlodipine 5mg', TRUE, 'e-Sanjeevani', 'ASSIGNED', '20000000-0000-4000-8000-000000000201', 'BATCH-KSP-01', 'SEAL-KSP-104-4F2E', '7261', 'HELD', 35, 0, '2026-12-15T07:15:00.000Z', '2026-12-15T06:50:00.000Z'),
-  ('30000000-0000-4000-8000-000000000305', 'PKG-105', '10000000-0000-4000-8000-000000000102', 'Ward 1', 'Levothyroxine 50mcg', FALSE, 'Repeat Rx', 'PICKED_UP', '20000000-0000-4000-8000-000000000202', 'BATCH-KSP-00', 'SEAL-KSP-105-8B1D', '4829', 'HELD', 40, 0, '2026-12-15T07:25:00.000Z', '2026-12-15T07:00:00.000Z');
+INSERT INTO orders (id, package_code, household_id, zone, medicine_name, is_generic_equivalent, prescription_source, status, assigned_route_id, batch_id, qr_seal_token, delivery_otp, escrow_status, fee_usd, surge_level, sealed_photo_url, packed_photo_timestamp, created_at) VALUES
+  ('30000000-0000-4000-8000-000000000301', 'PKG-101', '10000000-0000-4000-8000-000000000101', 'Zone 1', 'Amlodipine 5mg', FALSE, 'Repeat Rx', 'REFILL_REQUESTED', NULL, NULL, NULL, NULL, 'HELD', 3.00, 0, NULL, NULL, '2026-12-16T06:15:00.000Z'),
+  ('30000000-0000-4000-8000-000000000302', 'PKG-102', '10000000-0000-4000-8000-000000000105', 'Zone 3', 'Metformin 500mg', TRUE, 'Repeat Rx', 'REFILL_REQUESTED', NULL, NULL, NULL, NULL, 'HELD', 3.00, 0, NULL, NULL, '2026-12-16T06:25:00.000Z'),
+  ('30000000-0000-4000-8000-000000000303', 'PKG-103', '10000000-0000-4000-8000-000000000103', 'Zone 2', 'Metformin 500mg', TRUE, 'Repeat Rx', 'PHARMACY_PACKED', NULL, NULL, 'SEAL-MR-103-9A7C', '3914', 'HELD', 3.00, 0, '/sealed-pack-sample.svg', '2026-12-16T07:05:00.000Z', '2026-12-16T06:40:00.000Z'),
+  ('30000000-0000-4000-8000-000000000304', 'PKG-104', '10000000-0000-4000-8000-000000000106', 'Zone 3', 'Amlodipine 5mg', TRUE, 'Telehealth e-Rx', 'ASSIGNED', '20000000-0000-4000-8000-000000000204', 'BATCH-RVB-01', 'SEAL-MR-104-4F2E', '7261', 'HELD', 3.00, 0, '/sealed-pack-sample.svg', '2026-12-16T07:15:00.000Z', '2026-12-16T06:50:00.000Z'),
+  ('30000000-0000-4000-8000-000000000305', 'PKG-105', '10000000-0000-4000-8000-000000000101', 'Zone 1', 'Atorvastatin 10mg', TRUE, 'Repeat Rx', 'PICKED_UP', '20000000-0000-4000-8000-000000000202', 'BATCH-PNV-00', 'SEAL-MR-105-8B1D', '4829', 'HELD', 3.50, 0, '/sealed-pack-sample.svg', '2026-12-16T07:25:00.000Z', '2026-12-16T07:00:00.000Z');
 
 INSERT INTO custody_logs (id, order_id, package_code, event_type, actor_role, timestamp, payload_json, prev_hash, curr_hash) VALUES
   (
@@ -141,42 +143,42 @@ INSERT INTO custody_logs (id, order_id, package_code, event_type, actor_role, ti
     '30000000-0000-4000-8000-000000000303',
     'PKG-103',
     'PACKED',
-    'Khurda Jan Aushadhi Pharmacist',
-    '2026-12-15T07:05:00.000Z',
-    '{"qr_seal_token":"SEAL-KSP-103-9A7C","generic_jan_aushadhi":true,"ward":"Ward 2"}',
+    'Metro Central Partner Pharmacy',
+    '2026-12-16T07:05:00.000Z',
+    '{"qr_seal_token":"SEAL-MR-103-9A7C","generic_equivalent":true,"zone":"Zone 2"}',
     '0000000000000000000000000000000000000000000000000000000000000000',
-    '1fd17da92177cf84d264025bf26838835362a6d0de87d828ad6d72fc13322b43'
+    '33cd42614e107a209c613ec5e9be580a6ab736433ec6d07d1a909e239231e58f'
   ),
   (
     '50000000-0000-4000-8000-000000000502',
     '30000000-0000-4000-8000-000000000304',
     'PKG-104',
     'PACKED',
-    'Khurda Jan Aushadhi Pharmacist',
-    '2026-12-15T07:15:00.000Z',
-    '{"qr_seal_token":"SEAL-KSP-104-4F2E","generic_jan_aushadhi":true,"ward":"Ward 3"}',
-    '1fd17da92177cf84d264025bf26838835362a6d0de87d828ad6d72fc13322b43',
-    '241103348f58b8c75da5d9b3021691367653dd452445ffedf96c9722b98105fc'
+    'Metro Central Partner Pharmacy',
+    '2026-12-16T07:15:00.000Z',
+    '{"qr_seal_token":"SEAL-MR-104-4F2E","generic_equivalent":true,"zone":"Zone 3"}',
+    '33cd42614e107a209c613ec5e9be580a6ab736433ec6d07d1a909e239231e58f',
+    '33b488bf2106f26f9527c08b3357d177b4715ef6679eecbf98a479891c1b88a2'
   ),
   (
     '50000000-0000-4000-8000-000000000503',
     '30000000-0000-4000-8000-000000000305',
     'PKG-105',
     'PACKED',
-    'Khurda Jan Aushadhi Pharmacist',
-    '2026-12-15T07:25:00.000Z',
-    '{"qr_seal_token":"SEAL-KSP-105-8B1D","generic_jan_aushadhi":false,"ward":"Ward 1"}',
-    '241103348f58b8c75da5d9b3021691367653dd452445ffedf96c9722b98105fc',
-    '8a1aab07f63912e4f34f0bb08d28131dd359ae51e704ad908326bfee6a140100'
+    'Metro Central Partner Pharmacy',
+    '2026-12-16T07:25:00.000Z',
+    '{"qr_seal_token":"SEAL-MR-105-8B1D","generic_equivalent":true,"zone":"Zone 1"}',
+    '33b488bf2106f26f9527c08b3357d177b4715ef6679eecbf98a479891c1b88a2',
+    '596c3e99ee30e8dbe635c66e7d0e478475aa835e5a18b0ca0f31220bd5dbe171'
   ),
   (
     '50000000-0000-4000-8000-000000000504',
     '30000000-0000-4000-8000-000000000305',
     'PKG-105',
     'PICKED_UP',
-    'Saathi: Ramesh (Daily Commuter)',
-    '2026-12-15T07:45:00.000Z',
-    '{"batch_id":"BATCH-KSP-00","qr_seal_verified":"SEAL-KSP-105-8B1D","blind_mode":true}',
-    '8a1aab07f63912e4f34f0bb08d28131dd359ae51e704ad908326bfee6a140100',
-    '4c79fadd3cbded2bfdb57b68c5421c27cb6c35c1c5cc6a96ffd1c57757a5d74c'
+    'Carrier: Alex Rivera (Daily Commuter)',
+    '2026-12-16T07:45:00.000Z',
+    '{"batch_id":"BATCH-PNV-00","qr_seal_verified":"SEAL-MR-105-8B1D","blind_mode":true}',
+    '596c3e99ee30e8dbe635c66e7d0e478475aa835e5a18b0ca0f31220bd5dbe171',
+    'a0f0c90996c98ca2090b38860bfcc0679c4da00c967a96aa10f0ac1f4b2bb9ff'
   );

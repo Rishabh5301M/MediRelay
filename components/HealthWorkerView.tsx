@@ -1,7 +1,16 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Activity, EyeOff, ShieldCheck, UserPlus } from 'lucide-react';
+import {
+  BarChart3,
+  EyeOff,
+  Phone,
+  Pill,
+  RefreshCw,
+  UserCheck,
+  UserPlus,
+} from 'lucide-react';
+import { VILLAGES } from '@/lib/routeMatch';
 import type { TranslationPack } from '@/lib/translations';
 import type { HouseholdMedicineRecord, HouseholdRecord, OrderRecord } from '@/lib/types';
 
@@ -14,6 +23,14 @@ interface HealthWorkerViewProps {
     householdId: string,
     medicineName: string
   ) => Promise<{ created: boolean; order: OrderRecord }>;
+  onRegisterResident: (params: {
+    headName: string;
+    villageName: string;
+    phone: string;
+    medicineName: string;
+    condition: string;
+    daysLeft?: number;
+  }) => Promise<HouseholdRecord>;
 }
 
 export function HealthWorkerView({
@@ -22,11 +39,17 @@ export function HealthWorkerView({
   medicines,
   orders,
   onRaiseAssistedRefill,
+  onRegisterResident,
 }: HealthWorkerViewProps) {
-  const [selectedHhId, setSelectedHhId] = useState<string>(households[0]?.id ?? '');
-  const [selectedMed, setSelectedMed] = useState<string>('Amlodipine 5mg');
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const [newName, setNewName] = useState('');
+  const [newVillage, setNewVillage] = useState<string>(VILLAGES[0]);
+  const [newPhone, setNewPhone] = useState('');
+  const [newMedicine, setNewMedicine] = useState('Amlodipine 5mg');
+  const [newCondition, setNewCondition] = useState('Hypertension');
+  const [newDaysLeft, setNewDaysLeft] = useState(5);
 
   const householdById = useMemo(
     () => new Map(households.map((h) => [h.id, h])),
@@ -34,156 +57,287 @@ export function HealthWorkerView({
   );
 
   /**
-   * Privacy-preserving ward + medicine demand aggregation.
-   * Strictly omits individual patient names and phone numbers.
+   * Anonymized Regional Demand Summary (grouped strictly by Zone & Medicine, zero patient names).
    */
-  const wardAggregation = useMemo(() => {
-    const wardMap = new Map<string, Map<string, number>>();
+  const regionalDemand = useMemo(() => {
+    const zoneMap = new Map<string, Map<string, number>>();
 
-    // Aggregate active refill orders + medicines due within 7 days
     for (const order of orders) {
-      if (order.status === 'DELIVERED') continue;
-      if (!wardMap.has(order.ward)) wardMap.set(order.ward, new Map());
-      const medCounts = wardMap.get(order.ward)!;
-      medCounts.set(order.medicine_name, (medCounts.get(order.medicine_name) ?? 0) + 1);
+      if (order.status === 'DELIVERED' || order.status === 'DAMAGED_REFUNDED') continue;
+      if (!zoneMap.has(order.zone)) zoneMap.set(order.zone, new Map());
+      const medMap = zoneMap.get(order.zone)!;
+      medMap.set(order.medicine_name, (medMap.get(order.medicine_name) ?? 0) + 1);
     }
 
     for (const med of medicines) {
       if (med.days_left <= 7) {
         const hh = householdById.get(med.household_id);
-        const ward = hh?.ward ?? 'Ward 1';
-        const alreadyOrdered = orders.some(
+        const zone = hh?.zone ?? 'Zone 1';
+        const hasActive = orders.some(
           (o) =>
             o.household_id === med.household_id &&
             o.medicine_name === med.medicine_name &&
-            o.status !== 'DELIVERED'
+            o.status !== 'DELIVERED' &&
+            o.status !== 'DAMAGED_REFUNDED'
         );
-        if (!alreadyOrdered) {
-          if (!wardMap.has(ward)) wardMap.set(ward, new Map());
-          const medCounts = wardMap.get(ward)!;
-          medCounts.set(med.medicine_name, (medCounts.get(med.medicine_name) ?? 0) + 1);
+        if (!hasActive) {
+          if (!zoneMap.has(zone)) zoneMap.set(zone, new Map());
+          const medMap = zoneMap.get(zone)!;
+          medMap.set(med.medicine_name, (medMap.get(med.medicine_name) ?? 0) + 1);
         }
       }
     }
 
-    return Array.from(wardMap.entries())
+    return Array.from(zoneMap.entries())
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([ward, medCounts]) => ({
-        ward,
-        items: Array.from(medCounts.entries()).map(([medicine, count]) => ({
+      .map(([zone, medMap]) => ({
+        zone,
+        items: Array.from(medMap.entries()).map(([medicine, count]) => ({
           medicine,
           count,
         })),
       }));
   }, [householdById, medicines, orders]);
 
-  const stockReadiness = useMemo(() => {
-    const totalChronic = medicines.length;
-    const dueSoon = medicines.filter((m) => m.days_left <= 5).length;
-    const queuedOrTransit = orders.filter((o) => o.status !== 'DELIVERED').length;
-    const delivered = orders.filter((o) => o.status === 'DELIVERED').length;
-    return { totalChronic, dueSoon, queuedOrTransit, delivered };
-  }, [medicines, orders]);
-
-  const activeHhId = households.some((h) => h.id === selectedHhId)
-    ? selectedHhId
-    : households[0]?.id ?? '';
-
-  const handleRaiseRefill = async () => {
-    if (!activeHhId || busy) return;
-    setBusy(true);
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim() || busyKey === 'register') return;
+    setBusyKey('register');
     try {
-      const res = await onRaiseAssistedRefill(activeHhId, selectedMed);
-      const hh = householdById.get(activeHhId);
+      const created = await onRegisterResident({
+        headName: newName,
+        villageName: newVillage,
+        phone: newPhone,
+        medicineName: newMedicine,
+        condition: newCondition,
+        daysLeft: newDaysLeft,
+      });
       setFeedback(
-        res.created
-          ? `Assisted refill queued for ${hh?.ward ?? 'Ward'} (${res.order.package_code} — ${selectedMed}).`
-          : `Refill already active for this household in ${hh?.ward ?? 'Ward'} (${res.order.package_code}).`
+        `Registered ${created.head_name} in ${created.village_name} (${created.zone}) with ${newMedicine}.`
       );
+      setNewName('');
+      setNewPhone('');
     } finally {
-      setBusy(false);
+      setBusyKey(null);
     }
   };
 
   return (
     <div className="space-y-4">
-      {/* Header + Privacy Mask Notice */}
+      {/* Header */}
       <section className="rounded-2xl border border-teal-200 bg-white p-4 shadow-xs">
         <h2 className="text-lg font-bold text-slate-900">{t.healthWorker.title}</h2>
         <p className="text-xs text-slate-500">{t.healthWorker.subtitle}</p>
-
-        <div className="mt-3 flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-900">
-          <EyeOff className="h-4 w-4 shrink-0 text-indigo-700" />
-          <span>{t.healthWorker.privacyNotice}</span>
-        </div>
+        {feedback && (
+          <p className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900">
+            {feedback}
+          </p>
+        )}
       </section>
 
-      {/* Village Stock Readiness Summary */}
+      {/* Assisted Care Roster (Health Workers CAN see patient names, zones & medicines to place refills) */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="mb-3 flex items-center gap-2">
-          <Activity className="h-4 w-4 text-teal-700" />
+          <UserCheck className="h-4 w-4 text-teal-700" />
           <h3 className="text-sm font-bold text-slate-900">
-            {t.healthWorker.stockReadinessTitle}
-          </h3>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <div className="rounded-xl bg-slate-50 p-3">
-            <div className="text-[11px] font-medium text-slate-500">Tracked Chronic Rx</div>
-            <div className="mt-1 text-xl font-extrabold text-slate-900">
-              {stockReadiness.totalChronic}
-            </div>
-          </div>
-          <div className="rounded-xl bg-amber-50 p-3">
-            <div className="text-[11px] font-medium text-amber-800">Due Within 5 Days</div>
-            <div className="mt-1 text-xl font-extrabold text-amber-900">
-              {stockReadiness.dueSoon}
-            </div>
-          </div>
-          <div className="rounded-xl bg-teal-50 p-3">
-            <div className="text-[11px] font-medium text-teal-800">Active Pipeline</div>
-            <div className="mt-1 text-xl font-extrabold text-teal-900">
-              {stockReadiness.queuedOrTransit}
-            </div>
-          </div>
-          <div className="rounded-xl bg-emerald-50 p-3">
-            <div className="text-[11px] font-medium text-emerald-800">Delivered</div>
-            <div className="mt-1 text-xl font-extrabold text-emerald-900">
-              {stockReadiness.delivered}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Anonymous Ward Demand */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-        <div className="mb-3 flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4 text-teal-700" />
-          <h3 className="text-sm font-bold text-slate-900">
-            {t.healthWorker.wardDemandTitle}
+            {t.healthWorker.assistedRosterTitle}
           </h3>
         </div>
 
         <div className="space-y-2.5">
-          {wardAggregation.length === 0 ? (
-            <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
-              All wards are currently stocked above threshold.
-            </p>
-          ) : (
-            wardAggregation.map((group) => (
+          {households.map((hh) => {
+            const hhMeds = medicines.filter((m) => m.household_id === hh.id);
+            return (
               <div
-                key={group.ward}
+                key={hh.id}
                 className="rounded-xl border border-slate-200 bg-slate-50 p-3"
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold uppercase tracking-wide text-teal-800">
-                    {group.ward}
-                  </span>
-                  <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
-                    {group.items.reduce((s, i) => s + i.count, 0)} {t.healthWorker.packagesNeeded}
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <div className="text-sm font-bold text-slate-900">
+                    {hh.head_name}{' '}
+                    <span className="ml-1 rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-800">
+                      {hh.village_name} • {hh.zone}
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600">
+                    <Phone className="h-3 w-3" />
+                    {hh.phone}
                   </span>
                 </div>
-                <div className="mt-2 flex flex-wrap gap-1.5">
+
+                <div className="mt-2 space-y-1.5">
+                  {hhMeds.map((med) => {
+                    const activeOrder = orders.find(
+                      (o) =>
+                        o.household_id === hh.id &&
+                        o.medicine_name === med.medicine_name &&
+                        o.status !== 'DELIVERED' &&
+                        o.status !== 'DAMAGED_REFUNDED'
+                    );
+                    const key = `${hh.id}-${med.id}`;
+
+                    return (
+                      <div
+                        key={med.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 text-xs ring-1 ring-slate-200"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <Pill
+                            className={`h-3.5 w-3.5 ${
+                              med.days_left <= 3 ? 'text-rose-600' : 'text-teal-700'
+                            }`}
+                          />
+                          <span className="font-semibold text-slate-800">
+                            {med.medicine_name}
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            ({med.days_left}/{med.total_days}d)
+                          </span>
+                        </div>
+
+                        {activeOrder ? (
+                          <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                            {activeOrder.package_code} • {t.statuses[activeOrder.status]}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyKey === key}
+                            onClick={async () => {
+                              setBusyKey(key);
+                              try {
+                                const res = await onRaiseAssistedRefill(
+                                  hh.id,
+                                  med.medicine_name
+                                );
+                                setFeedback(
+                                  `Assisted refill placed for ${hh.head_name} (${med.medicine_name} → ${res.order.package_code}).`
+                                );
+                              } finally {
+                                setBusyKey(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-teal-800 disabled:opacity-50"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            <span>{t.healthWorker.raiseRefillBtn}</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Register Non-Smartphone Resident */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="mb-3 flex items-center gap-2">
+          <UserPlus className="h-4 w-4 text-teal-700" />
+          <h3 className="text-sm font-bold text-slate-900">
+            {t.healthWorker.registerResidentTitle}
+          </h3>
+        </div>
+
+        <form onSubmit={(e) => void handleRegister(e)} className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <input
+            type="text"
+            required
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Resident Full Name (e.g., Dorothy Miller)"
+            className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800"
+          />
+          <select
+            value={newVillage}
+            onChange={(e) => setNewVillage(e.target.value)}
+            className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
+          >
+            <option value="Pine Valley">Pine Valley (Zone 1)</option>
+            <option value="Oakridge">Oakridge (Zone 2)</option>
+            <option value="Riverbend">Riverbend (Zone 3)</option>
+          </select>
+          <input
+            type="text"
+            value={newPhone}
+            onChange={(e) => setNewPhone(e.target.value)}
+            placeholder="Feature Phone / Landline (+1 555-0192)"
+            className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800"
+          />
+          <select
+            value={newMedicine}
+            onChange={(e) => setNewMedicine(e.target.value)}
+            className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
+          >
+            <option value="Amlodipine 5mg">Amlodipine 5mg</option>
+            <option value="Metformin 500mg">Metformin 500mg</option>
+            <option value="Levothyroxine 50mcg">Levothyroxine 50mcg</option>
+            <option value="Atorvastatin 10mg">Atorvastatin 10mg</option>
+            <option value="Losartan 50mg">Losartan 50mg</option>
+            <option value="Glimepiride 1mg">Glimepiride 1mg</option>
+          </select>
+          <input
+            type="text"
+            value={newCondition}
+            onChange={(e) => setNewCondition(e.target.value)}
+            placeholder="Condition (e.g., Hypertension)"
+            className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800"
+          />
+          <div className="flex items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs">
+            <span className="font-semibold text-slate-600">Days Left:</span>
+            <input
+              type="number"
+              min={1}
+              max={30}
+              value={newDaysLeft}
+              onChange={(e) => setNewDaysLeft(Number(e.target.value) || 1)}
+              className="w-16 bg-transparent font-bold text-slate-900 focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={busyKey === 'register'}
+            className="sm:col-span-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-teal-800 disabled:opacity-50"
+          >
+            {t.healthWorker.registerResidentTitle}
+          </button>
+        </form>
+      </section>
+
+      {/* Anonymized Regional Demand Summary (Strictly NO Patient Names) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="h-4 w-4 text-teal-700" />
+            <h3 className="text-sm font-bold text-slate-900">
+              {t.healthWorker.regionalDemandTitle}
+            </h3>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
+            <EyeOff className="h-3 w-3" />
+            {t.healthWorker.regionalPrivacyNote}
+          </span>
+        </div>
+
+        <div className="mt-3 space-y-2">
+          {regionalDemand.length === 0 ? (
+            <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
+              No urgent supply demand queued across Zones 1–3.
+            </p>
+          ) : (
+            regionalDemand.map((group) => (
+              <div
+                key={group.zone}
+                className="rounded-xl border border-slate-200 bg-slate-50 p-3"
+              >
+                <div className="text-xs font-extrabold uppercase tracking-wide text-teal-800">
+                  {group.zone}
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {group.items.map((item) => (
                     <span
                       key={item.medicine}
@@ -197,68 +351,6 @@ export function HealthWorkerView({
             ))
           )}
         </div>
-      </section>
-
-      {/* Raise Assisted Refill (Strictly Anonymous Household IDs) */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-        <div className="mb-3 flex items-center gap-2">
-          <UserPlus className="h-4 w-4 text-teal-700" />
-          <h3 className="text-sm font-bold text-slate-900">
-            {t.healthWorker.raiseRefillTitle}
-          </h3>
-        </div>
-
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Anonymous Household Token
-            </label>
-            <select
-              value={activeHhId}
-              onChange={(e) => setSelectedHhId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
-            >
-              {households.map((h, idx) => (
-                <option key={h.id} value={h.id}>
-                  Household #{idx + 1} • {h.ward} ({h.village_name})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Chronic Medicine
-            </label>
-            <select
-              value={selectedMed}
-              onChange={(e) => setSelectedMed(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
-            >
-              <option value="Amlodipine 5mg">Amlodipine 5mg</option>
-              <option value="Metformin 500mg">Metformin 500mg</option>
-              <option value="Levothyroxine 50mcg">Levothyroxine 50mcg</option>
-              <option value="Atorvastatin 10mg">Atorvastatin 10mg</option>
-              <option value="Losartan 50mg">Losartan 50mg</option>
-              <option value="Glimepiride 1mg">Glimepiride 1mg</option>
-            </select>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleRaiseRefill()}
-          className="mt-3 w-full rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-teal-800 disabled:opacity-50"
-        >
-          {t.healthWorker.raiseRefillBtn}
-        </button>
-
-        {feedback && (
-          <p className="mt-2.5 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
-            {feedback}
-          </p>
-        )}
       </section>
     </div>
   );

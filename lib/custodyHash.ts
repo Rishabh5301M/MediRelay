@@ -1,6 +1,6 @@
 export const GENESIS_HASH = '0'.repeat(64);
 
-export type CustodyEventType = 'PACKED' | 'PICKED_UP' | 'DELIVERED';
+export type CustodyEventType = 'PACKED' | 'PICKED_UP' | 'DELIVERED' | 'DAMAGED_REFUND';
 
 export interface CustodyLogInput {
   prev_hash: string;

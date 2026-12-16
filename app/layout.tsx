@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Dawa Saathi | Rural Odisha Medicine Supply Chain',
+  title: 'MediRelay | Last-Mile Rural Medicine Supply Network',
   description:
-    'Prescription-to-village chronic medicine supply chain for the Khurda / Nayagarh corridor, Odisha.',
+    'Last-mile rural medicine supply network connecting Metro Central Pharmacy to Pine Valley, Oakridge, and Riverbend.',
   manifest: '/manifest.json',
 };
 

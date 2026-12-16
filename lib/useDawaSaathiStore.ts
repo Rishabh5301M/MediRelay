@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { computeCustodyHash, GENESIS_HASH } from './custodyHash';
-import { rankRoutesForVillage } from './routeMatch';
+import { rankRoutesForVillage, VILLAGE_ZONE_MAP } from './routeMatch';
 import {
   buildSeedCustodyLogs,
   SEED_HOUSEHOLDS,
@@ -12,6 +12,7 @@ import {
 } from './seedData';
 import { supabase } from './supabase';
 import type {
+  CarrierType,
   CustodyLogRow,
   HouseholdMedicineRecord,
   HouseholdRecord,
@@ -55,45 +56,47 @@ export function useDawaSaathiStore() {
     if (reason) setDbMessage(reason);
   }, []);
 
-  const fetchAll = useCallback(async (withSpinner = true) => {
-    if (withSpinner) setLoading(true);
-    try {
-      const [hhRes, medRes, routeRes, ordRes, logRes] = await Promise.all([
-        supabase.from('households').select('*').order('ward', { ascending: true }),
-        supabase.from('household_medicines').select('*').order('days_left', { ascending: true }),
-        supabase.from('routes').select('*').order('reliability_score', { ascending: false }),
-        supabase.from('orders').select('*').order('created_at', { ascending: false }),
-        supabase.from('custody_logs').select('*').order('timestamp', { ascending: true }),
-      ]);
+  const fetchAll = useCallback(
+    async (withSpinner = true) => {
+      if (withSpinner) setLoading(true);
+      try {
+        const [hhRes, medRes, routeRes, ordRes, logRes] = await Promise.all([
+          supabase.from('households').select('*').order('zone', { ascending: true }),
+          supabase.from('household_medicines').select('*').order('days_left', { ascending: true }),
+          supabase.from('routes').select('*').order('reliability_score', { ascending: false }),
+          supabase.from('orders').select('*').order('created_at', { ascending: false }),
+          supabase.from('custody_logs').select('*').order('timestamp', { ascending: true }),
+        ]);
 
-      const firstError =
-        hhRes.error || medRes.error || routeRes.error || ordRes.error || logRes.error;
+        const firstError =
+          hhRes.error || medRes.error || routeRes.error || ordRes.error || logRes.error;
 
-      if (firstError) {
-        await loadLocalSeed(firstError.message);
-        return;
+        if (firstError) {
+          await loadLocalSeed(firstError.message);
+          return;
+        }
+
+        const hhData = (hhRes.data ?? []) as HouseholdRecord[];
+        if (hhData.length === 0) {
+          await loadLocalSeed('Supabase tables are empty. Click "Reset & Seed Demo Data" to populate.');
+          return;
+        }
+
+        setHouseholds(hhData);
+        setMedicines((medRes.data ?? []) as HouseholdMedicineRecord[]);
+        setRoutes((routeRes.data ?? []) as RouteRecord[]);
+        setOrders((ordRes.data ?? []) as OrderRecord[]);
+        setCustodyLogs((logRes.data ?? []) as CustodyLogRow[]);
+        setIsFallbackMode(false);
+        setDbMessage(null);
+      } catch (err) {
+        await loadLocalSeed(err instanceof Error ? err.message : 'Supabase unreachable');
+      } finally {
+        setLoading(false);
       }
-
-      // If tables exist but are completely empty, load local seed OR keep empty until user seeds
-      const hhData = (hhRes.data ?? []) as HouseholdRecord[];
-      if (hhData.length === 0) {
-        await loadLocalSeed('Supabase tables are empty. Click "Reset & Seed Demo Data" to populate.');
-        return;
-      }
-
-      setHouseholds(hhData);
-      setMedicines((medRes.data ?? []) as HouseholdMedicineRecord[]);
-      setRoutes((routeRes.data ?? []) as RouteRecord[]);
-      setOrders((ordRes.data ?? []) as OrderRecord[]);
-      setCustodyLogs((logRes.data ?? []) as CustodyLogRow[]);
-      setIsFallbackMode(false);
-      setDbMessage(null);
-    } catch (err) {
-      await loadLocalSeed(err instanceof Error ? err.message : 'Supabase unreachable');
-    } finally {
-      setLoading(false);
-    }
-  }, [loadLocalSeed]);
+    },
+    [loadLocalSeed]
+  );
 
   useEffect(() => {
     let active = true;
@@ -111,7 +114,7 @@ export function useDawaSaathiStore() {
     async (params: {
       orderId: string;
       packageCode: string;
-      eventType: 'PACKED' | 'PICKED_UP' | 'DELIVERED';
+      eventType: CustodyLogRow['event_type'];
       actorRole: string;
       payload: Record<string, unknown>;
       currentLogs: CustodyLogRow[];
@@ -156,15 +159,11 @@ export function useDawaSaathiStore() {
     []
   );
 
-  /**
-   * Clears and re-seeds all 5 Supabase tables (or resets local demo state if schema not applied).
-   */
   const resetAndSeedDemoData = useCallback(async () => {
     setResetting(true);
     try {
       const seedLogs = await buildSeedCustodyLogs();
 
-      // Delete in dependency order
       const d1 = await supabase
         .from('custody_logs')
         .delete()
@@ -192,7 +191,6 @@ export function useDawaSaathiStore() {
         .delete()
         .neq('id', '00000000-0000-0000-0000-000000000000');
 
-      // Insert in parent-first order
       const insHh = await supabase.from('households').insert(SEED_HOUSEHOLDS);
       if (insHh.error) throw new Error(insHh.error.message);
 
@@ -223,7 +221,51 @@ export function useDawaSaathiStore() {
   }, [loadLocalSeed]);
 
   /**
-   * Tab 1: Creates a refill order (preventing duplicate active orders for same household + medicine).
+   * Patient Sign-Up or Health Worker "Register Non-Smartphone Resident".
+   */
+  const registerResident = useCallback(
+    async (params: {
+      headName: string;
+      villageName: string;
+      phone: string;
+      medicineName: string;
+      condition: string;
+      daysLeft?: number;
+    }): Promise<HouseholdRecord> => {
+      const zone = VILLAGE_ZONE_MAP[params.villageName] ?? 'Zone 1';
+      const newHh: HouseholdRecord = {
+        id: crypto.randomUUID(),
+        village_name: params.villageName,
+        zone,
+        head_name: params.headName.trim(),
+        phone: params.phone.trim() || '+1 (555) 019-2834',
+      };
+
+      const newMed: HouseholdMedicineRecord = {
+        id: crypto.randomUUID(),
+        household_id: newHh.id,
+        medicine_name: params.medicineName,
+        condition: params.condition.trim() || 'Chronic Care',
+        days_left: params.daysLeft ?? 12,
+        total_days: 30,
+        prescription_id: `RX-MTR-${Math.floor(1000 + Math.random() * 9000)}`,
+        auto_refill_enabled: true,
+      };
+
+      if (!isFallbackMode) {
+        await supabase.from('households').insert(newHh);
+        await supabase.from('household_medicines').insert(newMed);
+      }
+
+      setHouseholds((prev) => [...prev, newHh]);
+      setMedicines((prev) => [...prev, newMed]);
+      return newHh;
+    },
+    [isFallbackMode]
+  );
+
+  /**
+   * Creates a refill order (preventing duplicate active orders for same resident + medicine).
    */
   const createRefillOrder = useCallback(
     async (params: {
@@ -236,7 +278,8 @@ export function useDawaSaathiStore() {
         (o) =>
           o.household_id === params.householdId &&
           o.medicine_name === params.medicineName &&
-          o.status !== 'DELIVERED'
+          o.status !== 'DELIVERED' &&
+          o.status !== 'DAMAGED_REFUNDED'
       );
       if (existingActive) {
         return { created: false, order: existingActive };
@@ -247,9 +290,9 @@ export function useDawaSaathiStore() {
         id: crypto.randomUUID(),
         package_code: nextPackageCode(orders),
         household_id: params.householdId,
-        ward: hh?.ward ?? 'Ward 1',
+        zone: hh?.zone ?? 'Zone 1',
         medicine_name: params.medicineName,
-        is_generic_jan_aushadhi: params.isGeneric ?? true,
+        is_generic_equivalent: params.isGeneric ?? true,
         prescription_source: params.prescriptionSource ?? 'Repeat Rx',
         status: 'REFILL_REQUESTED',
         assigned_route_id: null,
@@ -257,17 +300,16 @@ export function useDawaSaathiStore() {
         qr_seal_token: null,
         delivery_otp: null,
         escrow_status: 'HELD',
-        fee_inr: 35,
+        fee_usd: 3.0,
         surge_level: 0,
+        sealed_photo_url: null,
         packed_photo_timestamp: null,
         created_at: new Date().toISOString(),
       };
 
       if (!isFallbackMode) {
         const { error } = await supabase.from('orders').insert(newOrder);
-        if (error) {
-          console.error('Insert order failed:', error.message);
-        }
+        if (error) console.error('Insert order failed:', error.message);
       }
 
       setOrders((prev) => [newOrder, ...prev]);
@@ -277,86 +319,88 @@ export function useDawaSaathiStore() {
   );
 
   /**
-   * Tab 1: Simulate 1 day passing (-1 day) for a household's medicines and auto-trigger refill when <= 10%.
+   * Global Demo Clock: Simulate +1 Day across ALL residents' chronic medicines,
+   * automatically triggering REFILL_REQUESTED when days_left / total_days <= 0.10.
    */
-  const simulateDayPassing = useCallback(
-    async (
-      householdId: string
-    ): Promise<Array<{ medicineName: string; daysLeft: number; order: OrderRecord }>> => {
-      const targetMeds = medicines.filter((m) => m.household_id === householdId);
-      const updatedMeds: HouseholdMedicineRecord[] = [];
-      const triggered: Array<{ medicineName: string; daysLeft: number; order: OrderRecord }> = [];
-      const workingOrders = [...orders];
+  const simulateGlobalDayPassing = useCallback(async (): Promise<
+    Array<{ residentName: string; medicineName: string; daysLeft: number; order: OrderRecord }>
+  > => {
+    const updatedMeds: HouseholdMedicineRecord[] = [];
+    const triggered: Array<{
+      residentName: string;
+      medicineName: string;
+      daysLeft: number;
+      order: OrderRecord;
+    }> = [];
+    const workingOrders = [...orders];
 
-      for (const med of targetMeds) {
-        const nextDays = Math.max(0, med.days_left - 1);
-        const updated = { ...med, days_left: nextDays };
-        updatedMeds.push(updated);
+    for (const med of medicines) {
+      const nextDays = Math.max(0, med.days_left - 1);
+      updatedMeds.push({ ...med, days_left: nextDays });
 
-        if (!isFallbackMode) {
-          await supabase
-            .from('household_medicines')
-            .update({ days_left: nextDays })
-            .eq('id', med.id);
-        }
+      if (!isFallbackMode) {
+        await supabase
+          .from('household_medicines')
+          .update({ days_left: nextDays })
+          .eq('id', med.id);
+      }
 
-        const ratio = nextDays / (med.total_days || 30);
-        if (med.auto_refill_enabled && ratio <= 0.1) {
-          const alreadyActive = workingOrders.find(
-            (o) =>
-              o.household_id === householdId &&
-              o.medicine_name === med.medicine_name &&
-              o.status !== 'DELIVERED'
-          );
-          if (!alreadyActive) {
-            const hh = households.find((h) => h.id === householdId);
-            const newOrder: OrderRecord = {
-              id: crypto.randomUUID(),
-              package_code: nextPackageCode(workingOrders),
-              household_id: householdId,
-              ward: hh?.ward ?? 'Ward 1',
-              medicine_name: med.medicine_name,
-              is_generic_jan_aushadhi: true,
-              prescription_source: 'Repeat Rx',
-              status: 'REFILL_REQUESTED',
-              assigned_route_id: null,
-              batch_id: null,
-              qr_seal_token: null,
-              delivery_otp: null,
-              escrow_status: 'HELD',
-              fee_inr: 35,
-              surge_level: 0,
-              packed_photo_timestamp: null,
-              created_at: new Date().toISOString(),
-            };
-            workingOrders.unshift(newOrder);
-            if (!isFallbackMode) {
-              await supabase.from('orders').insert(newOrder);
-            }
-            triggered.push({
-              medicineName: med.medicine_name,
-              daysLeft: nextDays,
-              order: newOrder,
-            });
+      const ratio = nextDays / (med.total_days || 30);
+      if (med.auto_refill_enabled && ratio <= 0.1) {
+        const alreadyActive = workingOrders.find(
+          (o) =>
+            o.household_id === med.household_id &&
+            o.medicine_name === med.medicine_name &&
+            o.status !== 'DELIVERED' &&
+            o.status !== 'DAMAGED_REFUNDED'
+        );
+        if (!alreadyActive) {
+          const hh = households.find((h) => h.id === med.household_id);
+          const newOrder: OrderRecord = {
+            id: crypto.randomUUID(),
+            package_code: nextPackageCode(workingOrders),
+            household_id: med.household_id,
+            zone: hh?.zone ?? 'Zone 1',
+            medicine_name: med.medicine_name,
+            is_generic_equivalent: true,
+            prescription_source: 'Repeat Rx',
+            status: 'REFILL_REQUESTED',
+            assigned_route_id: null,
+            batch_id: null,
+            qr_seal_token: null,
+            delivery_otp: null,
+            escrow_status: 'HELD',
+            fee_usd: 3.0,
+            surge_level: 0,
+            sealed_photo_url: null,
+            packed_photo_timestamp: null,
+            created_at: new Date().toISOString(),
+          };
+          workingOrders.unshift(newOrder);
+          if (!isFallbackMode) {
+            await supabase.from('orders').insert(newOrder);
           }
+          triggered.push({
+            residentName: hh?.head_name ?? 'Resident',
+            medicineName: med.medicine_name,
+            daysLeft: nextDays,
+            order: newOrder,
+          });
         }
       }
+    }
 
-      setMedicines((prev) =>
-        prev.map((m) => updatedMeds.find((u) => u.id === m.id) ?? m)
-      );
-      if (triggered.length > 0) {
-        setOrders(workingOrders);
-      }
-      return triggered;
-    },
-    [households, isFallbackMode, medicines, orders]
-  );
+    setMedicines(updatedMeds);
+    if (triggered.length > 0) {
+      setOrders(workingOrders);
+    }
+    return triggered;
+  }, [households, isFallbackMode, medicines, orders]);
 
   /**
-   * Tab 1: Link e-Sanjeevani doctor prescription into the refill queue.
+   * Patient: Link Telehealth e-Rx into the refill queue.
    */
-  const linkESanjeevaniRx = useCallback(
+  const linkTelehealthRx = useCallback(
     async (householdId: string) => {
       const hhMeds = medicines.filter((m) => m.household_id === householdId);
       const medCandidate =
@@ -366,14 +410,15 @@ export function useDawaSaathiStore() {
               (o) =>
                 o.household_id === householdId &&
                 o.medicine_name === m.medicine_name &&
-                o.status !== 'DELIVERED'
+                o.status !== 'DELIVERED' &&
+                o.status !== 'DAMAGED_REFUNDED'
             )
         )?.medicine_name ?? 'Losartan 50mg';
 
       return createRefillOrder({
         householdId,
         medicineName: medCandidate,
-        prescriptionSource: 'e-Sanjeevani',
+        prescriptionSource: 'Telehealth e-Rx',
         isGeneric: true,
       });
     },
@@ -381,24 +426,24 @@ export function useDawaSaathiStore() {
   );
 
   /**
-   * Tab 3: Toggle Jan Aushadhi generic equivalent on an order.
+   * Partner Pharmacy: Toggle Generic Rx Discount on an order.
    */
-  const toggleJanAushadhi = useCallback(
+  const toggleGenericEquivalent = useCallback(
     async (orderId: string) => {
       const target = orders.find((o) => o.id === orderId);
       if (!target) return;
-      const nextVal = !target.is_generic_jan_aushadhi;
+      const nextVal = !target.is_generic_equivalent;
 
       if (!isFallbackMode) {
         await supabase
           .from('orders')
-          .update({ is_generic_jan_aushadhi: nextVal })
+          .update({ is_generic_equivalent: nextVal })
           .eq('id', orderId);
       }
 
       setOrders((prev) =>
         prev.map((o) =>
-          o.id === orderId ? { ...o, is_generic_jan_aushadhi: nextVal } : o
+          o.id === orderId ? { ...o, is_generic_equivalent: nextVal } : o
         )
       );
     },
@@ -406,24 +451,26 @@ export function useDawaSaathiStore() {
   );
 
   /**
-   * Tab 3: Verify Rx, Pack & Generate QR Seal + write genesis/chained PACKED custody log.
+   * Partner Pharmacy: Verify Rx, save sealed bag photo, generate QR seal + 4-digit OTP, log PACKED block.
    */
   const packAndSealOrder = useCallback(
-    async (orderId: string) => {
+    async (orderId: string, photoDataUrl?: string | null) => {
       const target = orders.find((o) => o.id === orderId);
       if (!target) return;
 
       const randomHex = Math.random().toString(16).slice(2, 6).toUpperCase();
       const pkgNum = target.package_code.replace(/\D+/g, '') || '100';
-      const qrToken = `SEAL-KSP-${pkgNum}-${randomHex}`;
+      const qrToken = `SEAL-MR-${pkgNum}-${randomHex}`;
       const otp = String(Math.floor(1000 + Math.random() * 9000));
       const packedAt = new Date().toISOString();
+      const photoUrl = photoDataUrl || '/sealed-pack-sample.svg';
 
       const updatedFields = {
         status: 'PHARMACY_PACKED' as const,
         qr_seal_token: qrToken,
         delivery_otp: otp,
         escrow_status: 'HELD' as const,
+        sealed_photo_url: photoUrl,
         packed_photo_timestamp: packedAt,
       };
 
@@ -439,11 +486,12 @@ export function useDawaSaathiStore() {
         orderId: target.id,
         packageCode: target.package_code,
         eventType: 'PACKED',
-        actorRole: 'Khurda Jan Aushadhi Pharmacist',
+        actorRole: 'Metro Central Partner Pharmacy',
         payload: {
           qr_seal_token: qrToken,
-          generic_jan_aushadhi: target.is_generic_jan_aushadhi,
-          ward: target.ward,
+          generic_equivalent: target.is_generic_equivalent,
+          zone: target.zone,
+          has_photo_proof: true,
         },
         currentLogs: custodyLogs,
         useFallback: isFallbackMode,
@@ -454,7 +502,78 @@ export function useDawaSaathiStore() {
   );
 
   /**
-   * Tab 3: Auto-assign a village batch of PHARMACY_PACKED orders to the best ranked route.
+   * Community Carrier: Post a trip into `routes` and auto-match available PHARMACY_PACKED packages going to that destination.
+   */
+  const postCarrierTrip = useCallback(
+    async (params: {
+      carrierName: string;
+      carrierType: CarrierType;
+      originLocation: string;
+      destinationVillage: string;
+      etaHours: number;
+      maxCapacity: number;
+      baseFeeUsd?: number;
+    }): Promise<{ route: RouteRecord; matchedOrderCodes: string[] }> => {
+      const packedForDestination = orders.filter((o) => {
+        if (o.status !== 'PHARMACY_PACKED') return false;
+        const hh = households.find((h) => h.id === o.household_id);
+        return (
+          (hh?.village_name ?? '').toLowerCase() ===
+          params.destinationVillage.toLowerCase()
+        );
+      });
+
+      const matched = packedForDestination.slice(0, Math.max(1, params.maxCapacity));
+      const feeUsd = params.baseFeeUsd ?? 3.0;
+      const slug = params.destinationVillage.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase();
+      const batchId = `BATCH-${slug}-${String(Date.now()).slice(-3)}`;
+
+      const newRoute: RouteRecord = {
+        id: crypto.randomUUID(),
+        carrier_name: params.carrierName.trim(),
+        carrier_type: params.carrierType,
+        origin_location: params.originLocation.trim() || 'Metro Central',
+        village_name: params.destinationVillage,
+        eta_hours: params.etaHours,
+        reliability_score: 0.93,
+        max_capacity: params.maxCapacity,
+        current_load: matched.length,
+        base_fee_usd: feeUsd,
+        verified_id: true,
+      };
+
+      if (!isFallbackMode) {
+        await supabase.from('routes').insert(newRoute);
+      }
+
+      if (matched.length > 0) {
+        const matchedIds = matched.map((m) => m.id);
+        const orderUpdates = {
+          status: 'ASSIGNED' as const,
+          assigned_route_id: newRoute.id,
+          batch_id: batchId,
+          fee_usd: feeUsd,
+          surge_level: 0,
+        };
+        if (!isFallbackMode) {
+          await supabase.from('orders').update(orderUpdates).in('id', matchedIds);
+        }
+        setOrders((prev) =>
+          prev.map((o) => (matchedIds.includes(o.id) ? { ...o, ...orderUpdates } : o))
+        );
+      }
+
+      setRoutes((prev) => [newRoute, ...prev]);
+      return {
+        route: newRoute,
+        matchedOrderCodes: matched.map((m) => m.package_code),
+      };
+    },
+    [households, isFallbackMode, orders]
+  );
+
+  /**
+   * System Dispatch: Auto-assign a destination batch of PHARMACY_PACKED orders to the #1 ranked route.
    */
   const autoAssignBestRoute = useCallback(
     async (batchId: string, villageName: string, orderIds: string[]) => {
@@ -466,7 +585,7 @@ export function useDawaSaathiStore() {
         status: 'ASSIGNED' as const,
         assigned_route_id: best.id,
         batch_id: batchId,
-        fee_inr: best.base_fee_inr,
+        fee_usd: best.base_fee_usd,
         surge_level: 0,
       };
 
@@ -491,9 +610,9 @@ export function useDawaSaathiStore() {
   );
 
   /**
-   * Tab 3: Fallback Ladder — Simulate Traveller Reject / Timeout on an ASSIGNED batch.
-   * Step 1 (surge 0 -> 1): Raises fee by +₹15 and auto-assigns 2nd-best route.
-   * Step 2 (surge >= 1 -> 2): Escalates to FALLBACK_COURIER / Sub-Centre Buffer Stock.
+   * System Dispatch Fallback Surge Ladder:
+   * Step 1 (surge 0 -> 1): +$1.50 surge and reassign to 2nd-best route.
+   * Step 2 (surge >= 1 -> 2): escalate to FALLBACK_COURIER / Express Courier & Clinic Buffer Stock.
    */
   const simulateBatchFallback = useCallback(
     async (batchId: string) => {
@@ -506,7 +625,7 @@ export function useDawaSaathiStore() {
       const prevRouteId = batchOrders[0].assigned_route_id;
       const orderIds = batchOrders.map((o) => o.id);
       const hh = households.find((h) => h.id === batchOrders[0].household_id);
-      const village = hh?.village_name ?? 'Kuspalla, Khurda';
+      const village = hh?.village_name ?? 'Pine Valley';
 
       if (currentSurge === 0) {
         const ranked = rankRoutesForVillage(routes, village, batchOrders.length);
@@ -518,13 +637,13 @@ export function useDawaSaathiStore() {
         if (!secondBest) return;
 
         for (const ord of batchOrders) {
-          const newFee = ord.fee_inr + 15;
+          const newFee = Number((ord.fee_usd + 1.5).toFixed(2));
           if (!isFallbackMode) {
             await supabase
               .from('orders')
               .update({
                 assigned_route_id: secondBest.id,
-                fee_inr: newFee,
+                fee_usd: newFee,
                 surge_level: 1,
               })
               .eq('id', ord.id);
@@ -536,7 +655,9 @@ export function useDawaSaathiStore() {
           if (prevRoute) {
             await supabase
               .from('routes')
-              .update({ current_load: Math.max(0, prevRoute.current_load - batchOrders.length) })
+              .update({
+                current_load: Math.max(0, prevRoute.current_load - batchOrders.length),
+              })
               .eq('id', prevRoute.id);
           }
           await supabase
@@ -556,7 +677,7 @@ export function useDawaSaathiStore() {
               ? {
                   ...o,
                   assigned_route_id: secondBest.id,
-                  fee_inr: o.fee_inr + 15,
+                  fee_usd: Number((o.fee_usd + 1.5).toFixed(2)),
                   surge_level: 1,
                 }
               : o
@@ -577,16 +698,15 @@ export function useDawaSaathiStore() {
           })
         );
       } else {
-        // Step 2: Escalate to FALLBACK_COURIER / Sub-Centre Buffer Stock
         for (const ord of batchOrders) {
-          const newFee = ord.fee_inr + 15;
+          const newFee = Number((ord.fee_usd + 1.5).toFixed(2));
           if (!isFallbackMode) {
             await supabase
               .from('orders')
               .update({
                 status: 'FALLBACK_COURIER',
                 assigned_route_id: null,
-                fee_inr: newFee,
+                fee_usd: newFee,
                 surge_level: 2,
               })
               .eq('id', ord.id);
@@ -598,7 +718,9 @@ export function useDawaSaathiStore() {
           if (prevRoute) {
             await supabase
               .from('routes')
-              .update({ current_load: Math.max(0, prevRoute.current_load - batchOrders.length) })
+              .update({
+                current_load: Math.max(0, prevRoute.current_load - batchOrders.length),
+              })
               .eq('id', prevRoute.id);
           }
         }
@@ -610,7 +732,7 @@ export function useDawaSaathiStore() {
                   ...o,
                   status: 'FALLBACK_COURIER',
                   assigned_route_id: null,
-                  fee_inr: o.fee_inr + 15,
+                  fee_usd: Number((o.fee_usd + 1.5).toFixed(2)),
                   surge_level: 2,
                 }
               : o
@@ -629,9 +751,9 @@ export function useDawaSaathiStore() {
   );
 
   /**
-   * Tab 4: Saathi confirms QR pickup -> PICKED_UP + chained custody_logs entry.
+   * Community Carrier: Confirm pickup via QR scan -> PICKED_UP + chained custody block.
    */
-  const confirmSaathiPickup = useCallback(
+  const confirmCarrierPickup = useCallback(
     async (orderId: string, scannedToken: string) => {
       const target = orders.find((o) => o.id === orderId);
       if (!target || !target.qr_seal_token) return false;
@@ -639,7 +761,7 @@ export function useDawaSaathiStore() {
 
       const carrier =
         routes.find((r) => r.id === target.assigned_route_id)?.carrier_name ??
-        'Verified Saathi Carrier';
+        'Verified Community Carrier';
 
       if (!isFallbackMode) {
         await supabase.from('orders').update({ status: 'PICKED_UP' }).eq('id', orderId);
@@ -653,7 +775,7 @@ export function useDawaSaathiStore() {
         orderId: target.id,
         packageCode: target.package_code,
         eventType: 'PICKED_UP',
-        actorRole: `Saathi: ${carrier}`,
+        actorRole: `Carrier: ${carrier}`,
         payload: {
           batch_id: target.batch_id,
           qr_seal_verified: scannedToken,
@@ -669,7 +791,7 @@ export function useDawaSaathiStore() {
   );
 
   /**
-   * Tab 5: Two-Key Hand-Over (QR Seal + 4-digit OTP) -> DELIVERED, escrow RELEASED, reset days_left=30, append DELIVERED hash log.
+   * Patient Receiver Hand-Over: QR Seal + 4-digit OTP -> DELIVERED, escrow RELEASED, days_left=30, DELIVERED block.
    */
   const verifyTwoKeyHandover = useCallback(
     async (orderId: string, scannedToken: string, enteredOtp: string) => {
@@ -716,11 +838,11 @@ export function useDawaSaathiStore() {
         orderId: target.id,
         packageCode: target.package_code,
         eventType: 'DELIVERED',
-        actorRole: `Receiver: ${hh?.head_name ?? 'Household Receiver'} (${target.ward})`,
+        actorRole: `Resident: ${hh?.head_name ?? 'Patient'} (${target.zone})`,
         payload: {
           qr_seal_verified: scannedToken,
           otp_verified: true,
-          escrow_released_inr: target.fee_inr,
+          escrow_released_usd: target.fee_usd,
         },
         currentLogs: custodyLogs,
         useFallback: isFallbackMode,
@@ -733,18 +855,58 @@ export function useDawaSaathiStore() {
   );
 
   /**
-   * Tab 5: Directly mutates an older custody_logs row's payload_json & actor_role without recalculating hashes.
+   * Patient Receiver: Report Damaged Seal -> DAMAGED_REFUNDED + escrow REFUNDED + chained custody block.
+   */
+  const reportDamagedSeal = useCallback(
+    async (orderId: string) => {
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) return;
+
+      if (!isFallbackMode) {
+        await supabase
+          .from('orders')
+          .update({ status: 'DAMAGED_REFUNDED', escrow_status: 'REFUNDED' })
+          .eq('id', orderId);
+      }
+
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === orderId
+            ? { ...o, status: 'DAMAGED_REFUNDED', escrow_status: 'REFUNDED' }
+            : o
+        )
+      );
+
+      const hh = households.find((h) => h.id === target.household_id);
+      const newLog = await appendCustodyLog({
+        orderId: target.id,
+        packageCode: target.package_code,
+        eventType: 'DAMAGED_REFUND',
+        actorRole: `Resident: ${hh?.head_name ?? 'Patient'} (${target.zone})`,
+        payload: {
+          reason: 'Seal reported damaged on arrival',
+          escrow_refunded_usd: target.fee_usd,
+        },
+        currentLogs: custodyLogs,
+        useFallback: isFallbackMode,
+      });
+      setCustodyLogs((prev) => [...prev, newLog]);
+    },
+    [appendCustodyLog, custodyLogs, households, isFallbackMode, orders]
+  );
+
+  /**
+   * Admin Audit Log: Mutate an older custody_logs row without recalculating hashes.
    */
   const simulateRecordTampering = useCallback(async () => {
     const sorted = [...custodyLogs].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
     if (sorted.length === 0) return;
-    // Pick an older row (index 0 or 1 if >= 2 rows) so downstream broken links are also clearly visible!
     const targetIndex = sorted.length >= 3 ? 1 : 0;
     const victim = sorted[targetIndex];
 
     const tamperedPayload = JSON.stringify({
       tampered: true,
-      note: 'Unauthorized offline edit: fee diverted / generic swapped',
+      note: 'Unauthorized database edit: fee diverted / seal token altered',
       original_length: victim.payload_json.length,
     });
     const tamperedActor = `${victim.actor_role} [EDITED]`;
@@ -780,15 +942,18 @@ export function useDawaSaathiStore() {
     dbMessage,
     fetchAll,
     resetAndSeedDemoData,
+    registerResident,
     createRefillOrder,
-    simulateDayPassing,
-    linkESanjeevaniRx,
-    toggleJanAushadhi,
+    simulateGlobalDayPassing,
+    linkTelehealthRx,
+    toggleGenericEquivalent,
     packAndSealOrder,
+    postCarrierTrip,
     autoAssignBestRoute,
     simulateBatchFallback,
-    confirmSaathiPickup,
+    confirmCarrierPickup,
     verifyTwoKeyHandover,
+    reportDamagedSeal,
     simulateRecordTampering,
   };
 }

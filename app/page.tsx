@@ -1,5 +1,5 @@
-import { DawaSaathiApp } from '@/components/DawaSaathiApp';
+import { MediRelayApp } from '@/components/MediRelayApp';
 
 export default function HomePage() {
-  return <DawaSaathiApp />;
+  return <MediRelayApp />;
 }

@@ -1,10 +1,10 @@
 {
-  "name": "Dawa Saathi",
-  "short_name": "Dawa Saathi",
-  "description": "Prescription-to-village medicine supply chain for rural Odisha (Khurda/Nayagarh corridor)",
+  "name": "MediRelay",
+  "short_name": "MediRelay",
+  "description": "Last-Mile Rural Medicine Supply Network connecting Metro Central Pharmacy to Pine Valley, Oakridge, and Riverbend",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f8fafc",
+  "background_color": "#f1f5f9",
   "theme_color": "#0f766e",
   "orientation": "portrait",
   "icons": [

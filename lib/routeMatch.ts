@@ -1,5 +1,13 @@
 import type { HouseholdRecord, OrderRecord, RouteRecord } from './types';
 
+export const VILLAGE_ZONE_MAP: Record<string, string> = {
+  'Pine Valley': 'Zone 1',
+  Oakridge: 'Zone 2',
+  Riverbend: 'Zone 3',
+};
+
+export const VILLAGES = ['Pine Valley', 'Oakridge', 'Riverbend'] as const;
+
 export interface RankedRoute {
   route: RouteRecord;
   score: number;
@@ -8,6 +16,7 @@ export interface RankedRoute {
   capacityPoints: number;
   availableCapacity: number;
   canFitBatch: boolean;
+  isDirectDestination: boolean;
 }
 
 export interface VillageBatch {
@@ -15,14 +24,18 @@ export interface VillageBatch {
   villageName: string;
   orders: OrderRecord[];
   packageCount: number;
-  estimatedEarningsInr: number;
+  estimatedEarningsUsd: number;
 }
 
 /**
  * Route Match Engine scoring function:
  * score = (reliability_score * 40) + ((1 / eta_hours) * 35) + (((max_capacity - current_load) / max_capacity) * 25)
  */
-export function scoreRoute(route: RouteRecord, neededSlots = 1): RankedRoute {
+export function scoreRoute(
+  route: RouteRecord,
+  neededSlots = 1,
+  targetVillage?: string
+): RankedRoute {
   const safeEta = route.eta_hours > 0 ? route.eta_hours : 0.5;
   const safeMaxCap = route.max_capacity > 0 ? route.max_capacity : 1;
   const availableCapacity = Math.max(0, route.max_capacity - route.current_load);
@@ -31,6 +44,9 @@ export function scoreRoute(route: RouteRecord, neededSlots = 1): RankedRoute {
   const speedPoints = (1 / safeEta) * 35;
   const capacityPoints = (availableCapacity / safeMaxCap) * 25;
   const score = reliabilityPoints + speedPoints + capacityPoints;
+  const isDirectDestination = targetVillage
+    ? route.village_name.toLowerCase() === targetVillage.toLowerCase()
+    : true;
 
   return {
     route,
@@ -40,47 +56,45 @@ export function scoreRoute(route: RouteRecord, neededSlots = 1): RankedRoute {
     capacityPoints: Number(capacityPoints.toFixed(2)),
     availableCapacity,
     canFitBatch: availableCapacity >= neededSlots,
+    isDirectDestination,
   };
 }
 
 /**
- * Ranks available routes for a target village by descending score.
- * Routes that can fit the batch are prioritized ahead of saturated routes.
+ * Ranks available routes for a target destination village by capacity fit, direct destination match, and score.
  */
 export function rankRoutesForVillage(
   routes: RouteRecord[],
   villageName: string,
   neededSlots = 1
 ): RankedRoute[] {
-  const matching = routes.filter(
-    (r) => r.village_name.toLowerCase() === villageName.toLowerCase()
-  );
-  const pool = matching.length > 0 ? matching : routes;
-
-  return pool
-    .map((r) => scoreRoute(r, neededSlots))
+  return routes
+    .map((r) => scoreRoute(r, neededSlots, villageName))
     .sort((a, b) => {
       if (a.canFitBatch !== b.canFitBatch) {
         return a.canFitBatch ? -1 : 1;
+      }
+      if (a.isDirectDestination !== b.isDirectDestination) {
+        return a.isDirectDestination ? -1 : 1;
       }
       return b.score - a.score;
     });
 }
 
 /**
- * Automatically groups all PHARMACY_PACKED orders headed to the same village into a single batch.
+ * Automatically groups all PHARMACY_PACKED orders headed to the same destination into a single batch.
  */
 export function batchPackedOrdersByVillage(
   orders: OrderRecord[],
   households: HouseholdRecord[],
-  bestRouteFeeInr = 40
+  bestRouteFeeUsd = 3.0
 ): VillageBatch[] {
   const householdById = new Map(households.map((h) => [h.id, h]));
   const packed = orders.filter((o) => o.status === 'PHARMACY_PACKED');
 
   const byVillage = new Map<string, OrderRecord[]>();
   for (const order of packed) {
-    const village = householdById.get(order.household_id)?.village_name ?? 'Kuspalla, Khurda';
+    const village = householdById.get(order.household_id)?.village_name ?? 'Pine Valley';
     const existing = byVillage.get(village) ?? [];
     existing.push(order);
     byVillage.set(village, existing);
@@ -90,17 +104,15 @@ export function batchPackedOrdersByVillage(
   let index = 1;
   for (const [villageName, villageOrders] of byVillage.entries()) {
     const slug = villageName
-      .split(',')[0]
-      .trim()
+      .replace(/[^A-Za-z]/g, '')
       .slice(0, 3)
-      .toUpperCase()
-      .replace(/[^A-Z]/g, 'X');
+      .toUpperCase();
     const existingBatchId = villageOrders.find((o) => o.batch_id)?.batch_id;
     const batchId =
       existingBatchId ??
       `BATCH-${slug}-${String(Date.now()).slice(-3)}${index}`;
     const totalFee = villageOrders.reduce(
-      (sum, o) => sum + (o.fee_inr > 0 ? o.fee_inr : bestRouteFeeInr),
+      (sum, o) => sum + (o.fee_usd > 0 ? o.fee_usd : bestRouteFeeUsd),
       0
     );
 
@@ -109,7 +121,7 @@ export function batchPackedOrdersByVillage(
       villageName,
       orders: villageOrders,
       packageCount: villageOrders.length,
-      estimatedEarningsInr: totalFee,
+      estimatedEarningsUsd: Number(totalFee.toFixed(2)),
     });
     index++;
   }
@@ -118,18 +130,18 @@ export function batchPackedOrdersByVillage(
 }
 
 /**
- * Pricing helper for Jan Aushadhi generic toggle.
+ * USD pricing helper for Generic Rx Discount comparison.
  */
 export function getMedicinePricing(medicineName: string, isGeneric: boolean) {
   const catalog: Record<string, { branded: number; generic: number }> = {
-    'Amlodipine 5mg': { branded: 145, generic: 28 },
-    'Metformin 500mg': { branded: 180, generic: 45 },
-    'Levothyroxine 50mcg': { branded: 195, generic: 52 },
-    'Atorvastatin 10mg': { branded: 210, generic: 48 },
-    'Losartan 50mg': { branded: 165, generic: 38 },
-    'Glimepiride 1mg': { branded: 155, generic: 34 },
+    'Amlodipine 5mg': { branded: 36, generic: 7 },
+    'Metformin 500mg': { branded: 45, generic: 9 },
+    'Levothyroxine 50mcg': { branded: 48, generic: 11 },
+    'Atorvastatin 10mg': { branded: 52, generic: 12 },
+    'Losartan 50mg': { branded: 42, generic: 8 },
+    'Glimepiride 1mg': { branded: 38, generic: 8 },
   };
-  const entry = catalog[medicineName] ?? { branded: 180, generic: 45 };
+  const entry = catalog[medicineName] ?? { branded: 45, generic: 9 };
   return {
     brandedPrice: entry.branded,
     genericPrice: entry.generic,

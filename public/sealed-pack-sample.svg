@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" fill="none">
+  <rect width="400" height="260" rx="18" fill="#f1f5f9"/>
+  <rect x="44" y="26" width="312" height="208" rx="16" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+  <rect x="44" y="26" width="312" height="40" rx="16" fill="#0f766e"/>
+  <rect x="44" y="50" width="312" height="16" fill="#0f766e"/>
+  <text x="64" y="52" fill="#ffffff" font-family="sans-serif" font-size="14" font-weight="bold">MEDIRELAY TAMPER-EVIDENT RX POUCH</text>
+  <rect x="66" y="84" width="120" height="96" rx="10" fill="#ecfeff" stroke="#99f6e4" stroke-width="1.5"/>
+  <rect x="82" y="102" width="88" height="22" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.5"/>
+  <circle cx="96" cy="113" r="4" fill="#0f766e"/>
+  <circle cx="112" cy="113" r="4" fill="#0f766e"/>
+  <circle cx="128" cy="113" r="4" fill="#0f766e"/>
+  <circle cx="144" cy="113" r="4" fill="#0f766e"/>
+  <rect x="82" y="134" width="88" height="30" rx="6" fill="#ffffff" stroke="#64748b" stroke-width="1.2"/>
+  <text x="90" y="153" fill="#334155" font-family="monospace" font-size="10" font-weight="bold">30-DAY RX</text>
+  <rect x="206" y="84" width="128" height="96" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-dasharray="4 3" stroke-width="1.5"/>
+  <text x="220" y="106" fill="#0f172a" font-family="monospace" font-size="12" font-weight="bold">SEAL VERIFIED</text>
+  <text x="220" y="126" fill="#475569" font-family="sans-serif" font-size="10">Metro Central Pharmacy</text>
+  <text x="220" y="144" fill="#0f766e" font-family="sans-serif" font-size="10" font-weight="bold">Intact Security Tape</text>
+  <rect x="220" y="154" width="100" height="16" rx="4" fill="#d1fae5"/>
+  <text x="234" y="165" fill="#065f46" font-family="sans-serif" font-size="9" font-weight="bold">ESCROW PROTECTED</text>
+  <rect x="66" y="194" width="268" height="24" rx="6" fill="#fef3c7"/>
+  <text x="80" y="210" fill="#92400e" font-family="sans-serif" font-size="10" font-weight="bold">Do not accept if security seal or QR sticker is broken</text>
+</svg>
