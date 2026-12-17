@@ -6,6 +6,21 @@ export const VILLAGE_ZONE_MAP: Record<string, string> = {
   Riverbend: 'Zone 3',
 };
 
+export const VILLAGE_LANDMARK_MAP: Record<string, string> = {
+  'Pine Valley': 'Pine Valley • Zone 1 — Near Community Well',
+  Oakridge: 'Oakridge • Zone 2 — Old Mill Bus Stop',
+  Riverbend: 'Riverbend • Zone 3 — Valley Clinic Gate',
+};
+
+export function getLandmarkPin(villageName?: string | null, zone?: string | null): string {
+  if (villageName && VILLAGE_LANDMARK_MAP[villageName]) {
+    return VILLAGE_LANDMARK_MAP[villageName];
+  }
+  const v = villageName || 'Pine Valley';
+  const z = zone || VILLAGE_ZONE_MAP[v] || 'Zone 1';
+  return `${v} • ${z} — Rural Drop-Off Landmark`;
+}
+
 export const VILLAGES = ['Pine Valley', 'Oakridge', 'Riverbend'] as const;
 
 export interface RankedRoute {

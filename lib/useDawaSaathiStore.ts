@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { computeCustodyHash, GENESIS_HASH } from './custodyHash';
-import { rankRoutesForVillage, VILLAGE_ZONE_MAP } from './routeMatch';
+import { getLandmarkPin, rankRoutesForVillage, VILLAGE_ZONE_MAP } from './routeMatch';
 import {
   buildSeedCustodyLogs,
   SEED_HOUSEHOLDS,
@@ -171,6 +171,26 @@ export function useDawaSaathiStore() {
     []
   );
 
+  /**
+   * Safely updates an order in Supabase: tries full payload first, and if optional
+   * new columns are missing in an un-migrated schema, retries with core columns only.
+   */
+  const safeOrderUpdate = useCallback(
+    async (
+      orderId: string,
+      coreFields: Record<string, unknown>,
+      optionalFields?: Record<string, unknown>
+    ) => {
+      if (isFallbackMode) return;
+      const combined = optionalFields ? { ...coreFields, ...optionalFields } : coreFields;
+      const { error } = await supabase.from('orders').update(combined).eq('id', orderId);
+      if (error && optionalFields && Object.keys(coreFields).length > 0) {
+        await supabase.from('orders').update(coreFields).eq('id', orderId);
+      }
+    },
+    [isFallbackMode]
+  );
+
   const resetAndSeedDemoData = useCallback(async () => {
     setResetting(true);
     try {
@@ -213,7 +233,20 @@ export function useDawaSaathiStore() {
       if (insMeds.error) throw new Error(insMeds.error.message);
 
       const insOrders = await supabase.from('orders').insert(SEED_ORDERS);
-      if (insOrders.error) throw new Error(insOrders.error.message);
+      if (insOrders.error) {
+        // Retry without optional newest columns if user hasn't run ALTER TABLE yet
+        const coreSeedOrders = SEED_ORDERS.map((o) => {
+          const copy = { ...o };
+          delete copy.delivered_at;
+          delete copy.carrier_rating;
+          delete copy.receiver_punctual;
+          delete copy.handover_mode;
+          delete copy.landmark_pin;
+          return copy;
+        });
+        const retryOrders = await supabase.from('orders').insert(coreSeedOrders);
+        if (retryOrders.error) throw new Error(retryOrders.error.message);
+      }
 
       const insLogs = await supabase.from('custody_logs').insert(seedLogs);
       if (insLogs.error) throw new Error(insLogs.error.message);
@@ -293,6 +326,7 @@ export function useDawaSaathiStore() {
       }
 
       const hh = households.find((h) => h.id === params.householdId);
+      const landmarkPin = getLandmarkPin(hh?.village_name, hh?.zone);
       const newOrder: OrderRecord = {
         id: crypto.randomUUID(),
         package_code: nextPackageCode(orders),
@@ -315,13 +349,27 @@ export function useDawaSaathiStore() {
         issue_note: null,
         rejection_reason: null,
         arrived_at: null,
+        delivered_at: null,
+        carrier_rating: null,
+        receiver_punctual: null,
+        handover_mode: null,
+        landmark_pin: landmarkPin,
         packed_photo_timestamp: null,
         created_at: new Date().toISOString(),
       };
 
       if (!isFallbackMode) {
         const { error } = await supabase.from('orders').insert(newOrder);
-        if (error) console.error('Insert order failed:', error.message);
+        if (error) {
+          // Graceful fallback if optional new columns are not yet added via ALTER TABLE
+          const fallbackPayload = { ...newOrder };
+          delete fallbackPayload.delivered_at;
+          delete fallbackPayload.carrier_rating;
+          delete fallbackPayload.receiver_punctual;
+          delete fallbackPayload.handover_mode;
+          delete fallbackPayload.landmark_pin;
+          await supabase.from('orders').insert(fallbackPayload);
+        }
       }
 
       setOrders((prev) => [newOrder, ...prev]);
@@ -890,12 +938,14 @@ export function useDawaSaathiStore() {
         return { ok: false, reason: '4-digit Delivery OTP does not match.' };
       }
 
-      if (!isFallbackMode) {
-        await supabase
-          .from('orders')
-          .update({ status: 'DELIVERED', escrow_status: 'RELEASED' })
-          .eq('id', orderId);
+      const deliveredAt = new Date().toISOString();
+      await safeOrderUpdate(
+        orderId,
+        { status: 'DELIVERED', escrow_status: 'RELEASED' },
+        { delivered_at: deliveredAt, handover_mode: 'Receiver OTP' }
+      );
 
+      if (!isFallbackMode) {
         await supabase
           .from('household_medicines')
           .update({ days_left: 30 })
@@ -906,7 +956,13 @@ export function useDawaSaathiStore() {
       setOrders((prev) =>
         prev.map((o) =>
           o.id === orderId
-            ? { ...o, status: 'DELIVERED', escrow_status: 'RELEASED' }
+            ? {
+                ...o,
+                status: 'DELIVERED',
+                escrow_status: 'RELEASED',
+                delivered_at: deliveredAt,
+                handover_mode: 'Receiver OTP',
+              }
             : o
         )
       );
@@ -939,7 +995,130 @@ export function useDawaSaathiStore() {
 
       return { ok: true };
     },
-    [appendCustodyLog, custodyLogs, isFallbackMode, orders, routes]
+    [appendCustodyLog, custodyLogs, isFallbackMode, orders, routes, safeOrderUpdate]
+  );
+
+  /**
+   * Receiver Unavailable Fallback: Carrier hands over to Nominated Alternate or Local Health Worker Buffer Point.
+   */
+  const completeAlternateHandover = useCallback(
+    async (
+      orderId: string,
+      handoverMode: 'Nominated Alternate (Approved OTP)' | 'Local Health Worker Buffer Point'
+    ) => {
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) return;
+
+      const deliveredAt = new Date().toISOString();
+      await safeOrderUpdate(
+        orderId,
+        { status: 'DELIVERED', escrow_status: 'RELEASED' },
+        { delivered_at: deliveredAt, handover_mode: handoverMode }
+      );
+
+      if (!isFallbackMode) {
+        await supabase
+          .from('household_medicines')
+          .update({ days_left: 30 })
+          .eq('household_id', target.household_id)
+          .eq('medicine_name', target.medicine_name);
+      }
+
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === orderId
+            ? {
+                ...o,
+                status: 'DELIVERED',
+                escrow_status: 'RELEASED',
+                delivered_at: deliveredAt,
+                handover_mode: handoverMode,
+              }
+            : o
+        )
+      );
+      setMedicines((prev) =>
+        prev.map((m) =>
+          m.household_id === target.household_id &&
+          m.medicine_name === target.medicine_name
+            ? { ...m, days_left: 30 }
+            : m
+        )
+      );
+
+      const carrier =
+        routes.find((r) => r.id === target.assigned_route_id)?.carrier_name ??
+        'Community Carrier';
+      const newLog = await appendCustodyLog({
+        orderId: target.id,
+        packageCode: target.package_code,
+        eventType: 'DELIVERED',
+        actorRole: `Alternate Handover: ${carrier} → ${handoverMode} (${target.zone})`,
+        payload: {
+          handover_mode: handoverMode,
+          escrow_released_usd: target.fee_usd,
+        },
+        currentLogs: custodyLogs,
+        useFallback: isFallbackMode,
+      });
+      setCustodyLogs((prev) => [...prev, newLog]);
+    },
+    [appendCustodyLog, custodyLogs, isFallbackMode, orders, routes, safeOrderUpdate]
+  );
+
+  /**
+   * Patient post-delivery: Rate carrier 1-5 stars -> locks rating & gently updates route reliability_score.
+   */
+  const rateCarrier = useCallback(
+    async (orderId: string, stars: number) => {
+      const target = orders.find((o) => o.id === orderId);
+      if (!target || target.carrier_rating) return;
+
+      await safeOrderUpdate(orderId, {}, { carrier_rating: stars });
+      setOrders((prev) =>
+        prev.map((o) => (o.id === orderId ? { ...o, carrier_rating: stars } : o))
+      );
+
+      if (target.assigned_route_id) {
+        const route = routes.find((r) => r.id === target.assigned_route_id);
+        if (route) {
+          const delta = stars >= 4 ? 0.01 : stars <= 2 ? -0.02 : 0;
+          const nextScore = Number(
+            Math.max(0.5, Math.min(0.99, route.reliability_score + delta)).toFixed(2)
+          );
+          if (!isFallbackMode && delta !== 0) {
+            await supabase
+              .from('routes')
+              .update({ reliability_score: nextScore })
+              .eq('id', route.id);
+          }
+          if (delta !== 0) {
+            setRoutes((prev) =>
+              prev.map((r) =>
+                r.id === route.id ? { ...r, reliability_score: nextScore } : r
+              )
+            );
+          }
+        }
+      }
+    },
+    [isFallbackMode, orders, routes, safeOrderUpdate]
+  );
+
+  /**
+   * Carrier post-delivery: Toggle "Receiver Punctual / Responsive" tag.
+   */
+  const toggleReceiverPunctual = useCallback(
+    async (orderId: string) => {
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) return;
+      const nextVal = !Boolean(target.receiver_punctual);
+      await safeOrderUpdate(orderId, {}, { receiver_punctual: nextVal });
+      setOrders((prev) =>
+        prev.map((o) => (o.id === orderId ? { ...o, receiver_punctual: nextVal } : o))
+      );
+    },
+    [orders, safeOrderUpdate]
   );
 
   /**
@@ -1098,6 +1277,9 @@ export function useDawaSaathiStore() {
     markCarrierArrived,
     simulateAnyCarrierArrival,
     verifyTwoKeyHandover,
+    completeAlternateHandover,
+    rateCarrier,
+    toggleReceiverPunctual,
     reportMissingItemHandover,
     reportDamagedSeal,
     simulateRecordTampering,

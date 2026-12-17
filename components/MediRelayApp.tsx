@@ -931,6 +931,7 @@ export function MediRelayApp() {
                   }
                   onReportMissingItem={store.reportMissingItemHandover}
                   onReportDamaged={(orderId) => store.reportDamagedSeal(orderId)}
+                  onRateCarrier={store.rateCarrier}
                   onOpenEmergency={() => setEmergencyOpen(true)}
                 />
               )}
@@ -979,6 +980,8 @@ export function MediRelayApp() {
                   onConfirmPickup={store.confirmCarrierPickup}
                   onMarkArrived={store.markCarrierArrived}
                   onCompleteHandoverWithOtp={store.verifyTwoKeyHandover}
+                  onCompleteAlternateHandover={store.completeAlternateHandover}
+                  onToggleReceiverPunctual={store.toggleReceiverPunctual}
                   onReportMissingItem={store.reportMissingItemHandover}
                 />
               )}

@@ -7,6 +7,7 @@ import {
   BellRing,
   Camera,
   CheckCircle2,
+  Clock,
   EyeOff,
   KeyRound,
   MapPin,
@@ -14,10 +15,12 @@ import {
   Package,
   PhoneCall,
   Shield,
+  ShieldCheck,
   Sparkles,
+  UserCheck,
   Wallet,
 } from 'lucide-react';
-import { VILLAGES } from '@/lib/routeMatch';
+import { getLandmarkPin, VILLAGES } from '@/lib/routeMatch';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { QrScannerPanel } from './QrScannerPanel';
 import type { TranslationPack } from '@/lib/translations';
@@ -51,6 +54,11 @@ interface CarrierViewProps {
     scannedToken: string,
     enteredOtp: string
   ) => Promise<{ ok: boolean; reason?: string }>;
+  onCompleteAlternateHandover: (
+    orderId: string,
+    handoverMode: 'Nominated Alternate (Approved OTP)' | 'Local Health Worker Buffer Point'
+  ) => Promise<void>;
+  onToggleReceiverPunctual: (orderId: string) => Promise<void>;
   onReportMissingItem: (
     orderId: string,
     issuePhotoUrl: string | null,
@@ -69,6 +77,8 @@ export function CarrierView({
   onConfirmPickup,
   onMarkArrived,
   onCompleteHandoverWithOtp,
+  onCompleteAlternateHandover,
+  onToggleReceiverPunctual,
   onReportMissingItem,
 }: CarrierViewProps) {
   const [originLocation, setOriginLocation] = useState('Metro Central');
@@ -88,7 +98,21 @@ export function CarrierView({
   const [issueNoteByOrder, setIssueNoteByOrder] = useState<Record<string, string>>({});
   const [issuePhotoByOrder, setIssuePhotoByOrder] = useState<Record<string, string>>({});
   const [issueCameraOrderId, setIssueCameraOrderId] = useState<string | null>(null);
+  const [altOpenByOrder, setAltOpenByOrder] = useState<Record<string, boolean>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const carrierTrustTier = useMemo(() => {
+    const completedCount = orders.filter((o) => o.status === 'DELIVERED').length;
+    const activeRoute = routes.find((r) => r.carrier_name === carrierName);
+    const rel = activeRoute?.reliability_score ?? 0.92;
+    if (completedCount >= 3 || rel >= 0.96) {
+      return 'Tier 3 Senior Corridor Partner';
+    }
+    if (completedCount >= 1 || rel >= 0.92) {
+      return 'Tier 2 Verified Carrier — Eligible for Priority Batches';
+    }
+    return 'Tier 1 Verified Carrier';
+  }, [carrierName, orders, routes]);
 
   const householdById = useMemo(
     () => new Map(households.map((h) => [h.id, h])),
@@ -192,10 +216,16 @@ export function CarrierView({
             <Wallet className="h-5 w-5 text-[#c8f547]" />
             <h2 className="text-base font-extrabold">Carrier Earnings Wallet</h2>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-[#c8f547]">
-            <BadgeCheck className="h-4 w-4" />
-            {t.carrier.verifiedBadge}
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#c8f547] px-3 py-1 text-xs font-extrabold text-slate-950">
+              <ShieldCheck className="h-4 w-4" />
+              {carrierTrustTier}
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-[#c8f547]">
+              <BadgeCheck className="h-4 w-4" />
+              {t.carrier.verifiedBadge}
+            </span>
+          </div>
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-3">
@@ -431,8 +461,11 @@ export function CarrierView({
                         </div>
 
                         <p className="mt-1 text-xs text-slate-600">
-                          Destination: <strong>{destination}</strong> • Batch:{' '}
-                          <span className="font-mono">{ord.batch_id}</span>
+                          Landmark Pin:{' '}
+                          <strong className="text-slate-900">
+                            {ord.landmark_pin || getLandmarkPin(destination, ord.zone)}
+                          </strong>{' '}
+                          • Batch: <span className="font-mono">{ord.batch_id}</span>
                         </p>
 
                         {/* STEP 1: ASSIGNED -> Pickup QR Scan */}
@@ -498,13 +531,14 @@ export function CarrierView({
                                 onClick={() =>
                                   setPingNoticeByOrder((prev) => ({
                                     ...prev,
-                                    [ord.id]: `Blind relay call/ping sent to Receiver in ${ord.zone}.`,
+                                    [ord.id]:
+                                      'Connecting via MediRelay Masked Relay (+1-800-RELAY) — Personal numbers hidden',
                                   }))
                                 }
                                 className="inline-flex items-center justify-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100"
                               >
                                 <PhoneCall className="h-3.5 w-3.5 text-teal-700" />
-                                <span>Call / Ping Receiver</span>
+                                <span>Masked Call Relay</span>
                               </button>
 
                               <button
@@ -538,12 +572,41 @@ export function CarrierView({
                           <div className="mt-3 space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#c8f547] px-3 py-2 text-xs font-extrabold text-slate-950">
                               <span className="inline-flex items-center gap-1.5">
-                                <BellRing className="h-4 w-4" />
-                                Arrived! Receiver notified to share 4-digit OTP.
+                                <Clock className="h-4 w-4" />
+                                Arrived at{' '}
+                                {ord.arrived_at
+                                  ? new Date(ord.arrived_at).toLocaleTimeString([], {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })
+                                  : 'Now'}{' '}
+                                — Wait-Penalty Protection Active
                               </span>
                               {ord.delivery_otp && (
                                 <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-slate-900">
                                   Demo OTP: {ord.delivery_otp}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPingNoticeByOrder((prev) => ({
+                                    ...prev,
+                                    [ord.id]:
+                                      'Connecting via MediRelay Masked Relay (+1-800-RELAY) — Personal numbers hidden',
+                                  }))
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                              >
+                                <PhoneCall className="h-3.5 w-3.5 text-teal-700" />
+                                <span>Masked Call Relay</span>
+                              </button>
+                              {pingNoticeByOrder[ord.id] && (
+                                <span className="text-[11px] font-semibold text-teal-800">
+                                  {pingNoticeByOrder[ord.id]}
                                 </span>
                               )}
                             </div>
@@ -633,6 +696,69 @@ export function CarrierView({
                               </button>
                             </div>
 
+                            {/* Secondary Fallback: Receiver Unavailable -> Alternate / Health Worker */}
+                            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAltOpenByOrder((prev) => ({
+                                    ...prev,
+                                    [ord.id]: !prev[ord.id],
+                                  }))
+                                }
+                                className="flex w-full items-center justify-between text-left text-xs font-bold text-indigo-950"
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <UserCheck className="h-4 w-4 text-indigo-700" />
+                                  Receiver Unavailable? Hand over to Nominated Alternate / Health Worker
+                                </span>
+                                <span className="text-[11px] underline">
+                                  {altOpenByOrder[ord.id] ? 'Hide' : 'Select'}
+                                </span>
+                              </button>
+
+                              {altOpenByOrder[ord.id] && (
+                                <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                  <button
+                                    type="button"
+                                    disabled={busyId === ord.id}
+                                    onClick={async () => {
+                                      setBusyId(ord.id);
+                                      try {
+                                        await onCompleteAlternateHandover(
+                                          ord.id,
+                                          'Nominated Alternate (Approved OTP)'
+                                        );
+                                      } finally {
+                                        setBusyId(null);
+                                      }
+                                    }}
+                                    className="rounded-full bg-indigo-700 px-3 py-2 text-[11px] font-bold text-white hover:bg-indigo-800 disabled:opacity-50"
+                                  >
+                                    Nominated Alternate (Approved OTP)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyId === ord.id}
+                                    onClick={async () => {
+                                      setBusyId(ord.id);
+                                      try {
+                                        await onCompleteAlternateHandover(
+                                          ord.id,
+                                          'Local Health Worker Buffer Point'
+                                        );
+                                      } finally {
+                                        setBusyId(null);
+                                      }
+                                    }}
+                                    className="rounded-full border border-indigo-300 bg-white px-3 py-2 text-[11px] font-bold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
+                                  >
+                                    Local Health Worker Buffer Point
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
                             {issueOpen && (
                               <div className="space-y-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-3.5">
                                 <div className="text-xs font-extrabold text-amber-950">
@@ -698,12 +824,36 @@ export function CarrierView({
 
                         {/* STEP 4: DELIVERED / DELIVERED_WITH_ISSUE */}
                         {ord.status === 'DELIVERED' && (
-                          <div className="mt-2.5 flex items-center justify-between rounded-xl bg-emerald-100 px-3 py-2 text-xs font-extrabold text-emerald-900">
-                            <span className="inline-flex items-center gap-1.5">
-                              <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                              Delivered &amp; Paid ✓
-                            </span>
-                            <span>+${ord.fee_usd.toFixed(2)} Released</span>
+                          <div className="mt-2.5 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-100 px-3 py-2 text-xs font-extrabold text-emerald-900">
+                              <span className="inline-flex items-center gap-1.5">
+                                <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                                Delivered &amp; Paid ✓
+                                {ord.handover_mode && (
+                                  <span className="font-semibold text-emerald-800">
+                                    ({ord.handover_mode})
+                                  </span>
+                                )}
+                              </span>
+                              <span>+${ord.fee_usd.toFixed(2)} Released</span>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => void onToggleReceiverPunctual(ord.id)}
+                              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                                ord.receiver_punctual
+                                  ? 'bg-[#c8f547] text-slate-950'
+                                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              <UserCheck className="h-3.5 w-3.5" />
+                              <span>
+                                {ord.receiver_punctual
+                                  ? 'Tagged: Receiver Punctual / Responsive ✓'
+                                  : 'Tag Receiver: Punctual / Responsive'}
+                              </span>
+                            </button>
                           </div>
                         )}
 

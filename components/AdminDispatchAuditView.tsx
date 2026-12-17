@@ -197,6 +197,57 @@ export function AdminDispatchAuditView({
 
   const topScore = rankedRoutes[0]?.score ?? 0;
 
+  // STEM Operations Telemetry Metrics (safe against division-by-zero)
+  const stemMetrics = useMemo(() => {
+    const nonCancelled = orders.filter((o) => o.status !== 'CANCELLED');
+    const matched = nonCancelled.filter(
+      (o) =>
+        o.assigned_route_id !== null ||
+        o.status === 'ASSIGNED' ||
+        o.status === 'PICKED_UP' ||
+        o.status === 'ARRIVED' ||
+        o.status === 'DELIVERED' ||
+        o.status === 'DELIVERED_WITH_ISSUE' ||
+        o.status === 'FALLBACK_COURIER'
+    );
+    const matchRate =
+      nonCancelled.length > 0 ? Math.round((matched.length / nonCancelled.length) * 100) : 0;
+
+    const dispatchedOrCompleted = orders.filter(
+      (o) =>
+        o.status !== 'REFILL_REQUESTED' &&
+        o.status !== 'PHARMACY_PACKED' &&
+        o.status !== 'CANCELLED'
+    );
+    const cleanDelivered = orders.filter((o) => o.status === 'DELIVERED');
+    const deliverySuccessRate =
+      dispatchedOrCompleted.length > 0
+        ? Math.round((cleanDelivered.length / dispatchedOrCompleted.length) * 100)
+        : 0;
+
+    const completed = orders.filter(
+      (o) =>
+        o.status === 'DELIVERED' ||
+        o.status === 'DELIVERED_WITH_ISSUE' ||
+        o.status === 'DAMAGED_REFUNDED'
+    );
+    const issues = completed.filter(
+      (o) => o.status === 'DELIVERED_WITH_ISSUE' || o.status === 'DAMAGED_REFUNDED'
+    );
+    const disputeRate =
+      completed.length > 0 ? Math.round((issues.length / completed.length) * 100) : 0;
+
+    const paidDelivered = orders.filter(
+      (o) => o.status === 'DELIVERED' && o.escrow_status === 'RELEASED'
+    );
+    const avgPayout =
+      paidDelivered.length > 0
+        ? paidDelivered.reduce((sum, o) => sum + o.fee_usd, 0) / paidDelivered.length
+        : 0;
+
+    return { matchRate, deliverySuccessRate, disputeRate, avgPayout };
+  }, [orders]);
+
   const ordersWithEvidence = useMemo(
     () =>
       orders.filter(
@@ -207,6 +258,49 @@ export function AdminDispatchAuditView({
 
   return (
     <div className="space-y-4">
+      {/* STEM Operations Telemetry Bar */}
+      <section className="bento-dark p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-extrabold uppercase tracking-wider text-[#c8f547]">
+            STEM Operations Telemetry
+          </span>
+          <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-bold text-slate-300">
+            Live Network KPIs
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-2xl bg-white/10 p-3.5">
+            <div className="text-[11px] font-semibold text-slate-300">Match Rate</div>
+            <div className="mt-1 text-2xl font-black text-[#c8f547]">
+              {stemMetrics.matchRate}%
+            </div>
+          </div>
+          <div className="rounded-2xl bg-white/10 p-3.5">
+            <div className="text-[11px] font-semibold text-slate-300">
+              Delivery Success Rate
+            </div>
+            <div className="mt-1 text-2xl font-black text-emerald-300">
+              {stemMetrics.deliverySuccessRate}%
+            </div>
+          </div>
+          <div className="rounded-2xl bg-white/10 p-3.5">
+            <div className="text-[11px] font-semibold text-slate-300">
+              Dispute / Issue Rate
+            </div>
+            <div className="mt-1 text-2xl font-black text-amber-300">
+              {stemMetrics.disputeRate}%
+            </div>
+          </div>
+          <div className="rounded-2xl bg-white/10 p-3.5">
+            <div className="text-[11px] font-semibold text-slate-300">
+              Avg Carrier Payout
+            </div>
+            <div className="mt-1 text-2xl font-black text-white">
+              ${stemMetrics.avgPayout.toFixed(2)}
+            </div>
+          </div>
+        </div>
+      </section>
       {/* Header + Live Real-Time Clock + Demo Fast-Forward Controls */}
       <section className="bento-card p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -533,6 +627,33 @@ export function AdminDispatchAuditView({
                 <p className="mt-1 rounded-lg bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-950">
                   Issue Note: {ord.issue_note}
                 </p>
+              )}
+
+              {ord.handover_mode && (
+                <p className="mt-1 text-[11px] font-semibold text-teal-800">
+                  Handover Mode: {ord.handover_mode}
+                </p>
+              )}
+
+              {/* 48h Claim Window & Auto-Purge Privacy Policy Badges */}
+              {ord.status === 'DELIVERED' && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <span className="rounded-full bg-teal-100 px-2.5 py-0.5 text-[10px] font-bold text-teal-900">
+                    48h Claim Window Open
+                  </span>
+                  <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-[10px] font-bold text-slate-800">
+                    Auto-Purge Media: Scheduled in 48h (Privacy Protected)
+                  </span>
+                </div>
+              )}
+
+              {(ord.status === 'DELIVERED_WITH_ISSUE' ||
+                ord.status === 'DAMAGED_REFUNDED') && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <span className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                    Media Frozen for Dispute Review
+                  </span>
+                </div>
               )}
 
               <div className="mt-2 flex flex-wrap gap-1.5">

@@ -18,6 +18,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Star,
   Volume2,
   XCircle,
 } from 'lucide-react';
@@ -54,6 +55,7 @@ interface PatientPortalViewProps {
     issueNote: string
   ) => Promise<void>;
   onReportDamaged: (orderId: string) => Promise<void>;
+  onRateCarrier: (orderId: string, stars: number) => Promise<void>;
   onOpenEmergency: () => void;
 }
 
@@ -68,6 +70,7 @@ export function PatientPortalView({
   onLinkTelehealth,
   onReportMissingItem,
   onReportDamaged,
+  onRateCarrier,
   onOpenEmergency,
 }: PatientPortalViewProps) {
   const [subTab, setSubTab] = useState<'medicines' | 'deliveries'>('medicines');
@@ -802,32 +805,91 @@ export function PatientPortalView({
               <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
                 Delivery History ({pastOrders.length})
               </h4>
-              <div className="space-y-1.5">
-                {pastOrders.map((ord) => (
-                  <div
-                    key={ord.id}
-                    className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-semibold ${
-                      ord.status === 'CANCELLED' || ord.escrow_status === 'REFUNDED'
-                        ? 'bg-rose-50 text-rose-900'
-                        : ord.status === 'DELIVERED_WITH_ISSUE'
-                        ? 'bg-amber-50 text-amber-900'
-                        : 'bg-emerald-50 text-emerald-900'
-                    }`}
-                  >
-                    <span>
-                      <span className="font-mono font-bold">{ord.package_code}</span> •{' '}
-                      {ord.medicine_name}
-                      {ord.rejection_reason && (
-                        <span className="ml-1 text-[11px] font-normal">
-                          ({ord.rejection_reason})
+              <div className="space-y-2.5">
+                {pastOrders.map((ord) => {
+                  const isCleanDelivered = ord.status === 'DELIVERED';
+                  const isDispute =
+                    ord.status === 'DELIVERED_WITH_ISSUE' ||
+                    ord.status === 'DAMAGED_REFUNDED';
+                  const canRate =
+                    ord.status === 'DELIVERED' || ord.status === 'DELIVERED_WITH_ISSUE';
+
+                  return (
+                    <div
+                      key={ord.id}
+                      className={`space-y-2 rounded-2xl p-3.5 text-xs ${
+                        ord.status === 'CANCELLED' || ord.escrow_status === 'REFUNDED'
+                          ? 'bg-rose-50 text-rose-900'
+                          : ord.status === 'DELIVERED_WITH_ISSUE'
+                          ? 'bg-amber-50 text-amber-900'
+                          : 'bg-emerald-50 text-emerald-900'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                        <span>
+                          <span className="font-mono font-bold">{ord.package_code}</span> •{' '}
+                          {ord.medicine_name}
+                          {ord.rejection_reason && (
+                            <span className="ml-1 text-[11px] font-normal">
+                              ({ord.rejection_reason})
+                            </span>
+                          )}
                         </span>
+                        <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-extrabold">
+                          {t.statuses[ord.status]} • {ord.escrow_status}
+                        </span>
+                      </div>
+
+                      {/* 48h Claim Window & Auto-Purge Privacy Policy Badges */}
+                      {isCleanDelivered && (
+                        <div className="flex flex-wrap gap-1.5">
+                          <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[10px] font-bold text-teal-900 ring-1 ring-teal-200">
+                            48h Claim Window Open
+                          </span>
+                          <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200">
+                            Auto-Purge Media: Scheduled in 48h (Privacy Protected)
+                          </span>
+                        </div>
                       )}
-                    </span>
-                    <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-extrabold">
-                      {t.statuses[ord.status]} • {ord.escrow_status}
-                    </span>
-                  </div>
-                ))}
+
+                      {isDispute && (
+                        <div className="flex flex-wrap gap-1.5">
+                          <span className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                            Media Frozen for Dispute Review
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Post-Delivery Rate Your Carrier Widget */}
+                      {canRate && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/80 px-3 py-2">
+                          <span className="text-[11px] font-bold text-slate-700">
+                            {ord.carrier_rating ? 'Carrier Rating Locked:' : 'Rate Your Carrier:'}
+                          </span>
+                          {ord.carrier_rating ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-900">
+                              Rated ★ {ord.carrier_rating}/5
+                            </span>
+                          ) : (
+                            <div className="flex items-center gap-1">
+                              {[1, 2, 3, 4, 5].map((star) => (
+                                <button
+                                  key={star}
+                                  type="button"
+                                  onClick={() => void onRateCarrier(ord.id, star)}
+                                  aria-label={`Rate ${star} stars`}
+                                  className="rounded-md p-1 text-amber-500 transition hover:bg-amber-100"
+                                >
+                                  <Star className="h-4 w-4 fill-amber-400" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

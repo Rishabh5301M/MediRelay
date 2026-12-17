@@ -79,6 +79,11 @@ CREATE TABLE orders (
   issue_note TEXT,
   rejection_reason TEXT,
   arrived_at TIMESTAMPTZ,
+  delivered_at TIMESTAMPTZ,
+  carrier_rating INTEGER,
+  receiver_punctual BOOLEAN,
+  handover_mode TEXT,
+  landmark_pin TEXT,
   packed_photo_timestamp TEXT,
   created_at TEXT NOT NULL
 );
@@ -205,3 +210,8 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS issue_photo_url TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS issue_note TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS arrived_at TIMESTAMPTZ;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS carrier_rating INTEGER;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS receiver_punctual BOOLEAN;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS handover_mode TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS landmark_pin TEXT;

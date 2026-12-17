@@ -73,6 +73,11 @@ export interface OrderRecord {
   issue_note: string | null;
   rejection_reason: string | null;
   arrived_at: string | null;
+  delivered_at?: string | null;
+  carrier_rating?: number | null;
+  receiver_punctual?: boolean | null;
+  handover_mode?: string | null;
+  landmark_pin?: string | null;
   packed_photo_timestamp: string | null;
   created_at: string;
 }
