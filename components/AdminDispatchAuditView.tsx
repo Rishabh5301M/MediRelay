@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertOctagon,
   AlertTriangle,
   BellRing,
@@ -11,6 +12,7 @@ import {
   CheckCircle2,
   Clock,
   Link2Off,
+  Lock,
   Route as RouteIcon,
   ShieldAlert,
   ShieldCheck,
@@ -35,8 +37,11 @@ import type {
   RouteRecord,
 } from '@/lib/types';
 
+export type AdminSection = 'all' | 'telemetry' | 'dispatch' | 'evidence' | 'audit';
+
 interface AdminDispatchAuditViewProps {
   t: TranslationPack;
+  activeSection?: AdminSection;
   households: HouseholdRecord[];
   orders: OrderRecord[];
   routes: RouteRecord[];
@@ -61,6 +66,7 @@ interface AdminDispatchAuditViewProps {
 
 export function AdminDispatchAuditView({
   t,
+  activeSection = 'all',
   households,
   orders,
   routes,
@@ -258,7 +264,9 @@ export function AdminDispatchAuditView({
 
   return (
     <div className="space-y-4">
-      {/* STEM Operations Telemetry Bar */}
+      {/* STEM Operations Telemetry + Corridor Telemetry + Network Counters */}
+      {(activeSection === 'all' || activeSection === 'telemetry') && (
+      <>
       <section className="bento-dark p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-extrabold uppercase tracking-wider text-[#c8f547]">
@@ -301,6 +309,75 @@ export function AdminDispatchAuditView({
           </div>
         </div>
       </section>
+
+      {/* Moved Corridor Telemetry & Network Summary Counters */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <section className="bento-card p-5 lg:col-span-5">
+          <div className="text-xs font-extrabold uppercase tracking-wide text-slate-500">
+            Network Overview
+          </div>
+          <div className="mt-3 grid grid-cols-3 gap-2.5">
+            <div className="rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/80">
+              <div className="text-[11px] font-semibold text-slate-500">Residents</div>
+              <div className="mt-0.5 text-xl font-black text-slate-900">
+                {households.length}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-teal-50 p-3 ring-1 ring-teal-200/80">
+              <div className="text-[11px] font-semibold text-teal-800">Active Trips</div>
+              <div className="mt-0.5 text-xl font-black text-teal-800">
+                {routes.length}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-emerald-50 p-3 ring-1 ring-emerald-200/80">
+              <div className="text-[11px] font-semibold text-emerald-800">Chain Log</div>
+              <div className="mt-0.5 text-xl font-black text-emerald-800">
+                {custodyLogs.length} {chainReport.isValid ? '✓' : '⚠'}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="bento-dark p-5 lg:col-span-7">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+              <Activity className="h-4 w-4" />
+              Corridor Telemetry
+            </span>
+            <span className="rounded-full bg-[#c8f547] px-2.5 py-0.5 text-[10px] font-extrabold text-slate-950">
+              LIVE NETWORK
+            </span>
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="flex items-center justify-between rounded-2xl bg-white/10 p-3">
+              <div>
+                <div className="text-xs font-bold">Generic Rx Savings</div>
+                <div className="text-[10px] text-slate-300">Metformin • $45 → $9</div>
+              </div>
+              <span className="rounded-full bg-emerald-400/20 px-2 py-0.5 text-[11px] font-extrabold text-emerald-300">
+                -80%
+              </span>
+            </div>
+            <div className="flex items-center justify-between rounded-2xl bg-white/10 p-3">
+              <div>
+                <div className="text-xs font-bold">Blind Privacy</div>
+                <div className="text-[10px] text-slate-300">Zero PHI on routes</div>
+              </div>
+              <Lock className="h-4 w-4 text-amber-300" />
+            </div>
+            <div className="flex items-center justify-between rounded-2xl bg-white/10 p-3">
+              <div>
+                <div className="text-xs font-bold">Two-Key Escrow</div>
+                <div className="text-[10px] text-slate-300">QR + OTP + Photo</div>
+              </div>
+              <CheckCircle2 className="h-4 w-4 text-[#c8f547]" />
+            </div>
+          </div>
+        </section>
+      </div>
+      </>
+      )}
       {/* Header + Live Real-Time Clock + Demo Fast-Forward Controls */}
       <section className="bento-card p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -378,6 +455,7 @@ export function AdminDispatchAuditView({
       </section>
 
       {/* Auto-Dispatch Route Match Engine */}
+      {(activeSection === 'all' || activeSection === 'dispatch') && (
       <section className="bento-card p-5">
         <div className="mb-3 flex items-center gap-2">
           <RouteIcon className="h-4 w-4 text-teal-700" />
@@ -511,8 +589,10 @@ export function AdminDispatchAuditView({
           </table>
         </div>
       </section>
+      )}
 
       {/* Surge Fallback Ladder */}
+      {(activeSection === 'all' || activeSection === 'dispatch') && (
       <section className="bento-card p-5">
         <div className="mb-3 flex items-center gap-2">
           <Zap className="h-4 w-4 text-amber-600" />
@@ -598,8 +678,10 @@ export function AdminDispatchAuditView({
           </div>
         )}
       </section>
+      )}
 
       {/* Order Photo Evidence Inspector (Rx + Sealed Bag + Issue Photos) */}
+      {(activeSection === 'all' || activeSection === 'evidence') && (
       <section className="bento-card p-5">
         <div className="mb-3 flex items-center gap-2">
           <Camera className="h-4 w-4 text-teal-700" />
@@ -707,8 +789,10 @@ export function AdminDispatchAuditView({
           ))}
         </div>
       </section>
+      )}
 
       {/* SHA-256 Hash-Chained Custody Audit Log */}
+      {(activeSection === 'all' || activeSection === 'audit') && (
       <section className="bento-card p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-extrabold text-slate-900">{t.admin.auditTitle}</h3>
@@ -884,6 +968,7 @@ export function AdminDispatchAuditView({
           })}
         </div>
       </section>
+      )}
 
       {/* Photo Preview Lightbox Modal */}
       {previewPhoto && (

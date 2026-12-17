@@ -3,6 +3,7 @@ import type {
   CustodyLogRow,
   HouseholdMedicineRecord,
   HouseholdRecord,
+  OrderMessageRecord,
   OrderRecord,
   RouteRecord,
 } from './types';
@@ -454,3 +455,15 @@ export async function buildSeedCustodyLogs(): Promise<CustodyLogRow[]> {
 
   return logs;
 }
+
+export const SEED_ORDER_MESSAGES: OrderMessageRecord[] = [
+  {
+    id: '60000000-0000-4000-8000-000000000601',
+    order_id: SEED_IDS.orders.o105,
+    sender_role: 'carrier',
+    sender_label: 'Alex Rivera (Daily Commuter)',
+    body: 'Picked up your sealed pouch from Metro Central. Departing toward Pine Valley now.',
+    is_read: false,
+    created_at: '2026-12-16T07:48:00.000Z',
+  },
+];

@@ -215,3 +215,26 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS carrier_rating INTEGER;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS receiver_punctual BOOLEAN;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS handover_mode TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS landmark_pin TEXT;
+
+-- 6. Live In-App Order Messaging (Supabase Free Tier Realtime)
+CREATE TABLE IF NOT EXISTS public.order_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  sender_role TEXT NOT NULL CHECK (sender_role IN ('patient', 'carrier', 'system')),
+  sender_label TEXT NOT NULL,
+  body TEXT NOT NULL,
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.order_messages DISABLE ROW LEVEL SECURITY;
+GRANT ALL ON TABLE public.order_messages TO anon, authenticated;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.order_messages;
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+  WHEN undefined_object THEN NULL;
+  WHEN OTHERS THEN NULL;
+END $$;

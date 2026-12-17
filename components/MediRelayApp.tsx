@@ -1,34 +1,53 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Building2,
   CalendarPlus,
+  Camera,
   CheckCircle2,
   Database,
   Globe,
   HeartHandshake,
   HeartPulse,
+  History,
   Hospital,
+  KeyRound,
   Lock,
+  LogIn,
   LogOut,
+  MessageSquare,
+  Navigation,
+  Package,
   Phone,
+  Pill,
   RotateCcw,
   ShieldCheck,
   Sparkles,
   Truck,
   UserCheck,
   UserPlus,
+  Wallet,
   X,
 } from 'lucide-react';
-import { AdminDispatchAuditView } from './AdminDispatchAuditView';
-import { CarrierView } from './CarrierView';
-import { HealthWorkerView } from './HealthWorkerView';
-import { PatientPortalView } from './PatientPortalView';
-import { PharmacyView } from './PharmacyView';
+import {
+  AdminDispatchAuditView,
+  type AdminSection,
+} from './AdminDispatchAuditView';
+import { CarrierView, type CarrierSection } from './CarrierView';
+import {
+  HealthWorkerView,
+  type HealthWorkerSection,
+} from './HealthWorkerView';
+import {
+  PatientPortalView,
+  type PatientSection,
+} from './PatientPortalView';
+import { PharmacyView, type PharmacySection } from './PharmacyView';
 import { VILLAGES } from '@/lib/routeMatch';
 import { TRANSLATIONS } from '@/lib/translations';
 import type { CarrierType, Language } from '@/lib/types';
@@ -36,28 +55,18 @@ import { useDawaSaathiStore } from '@/lib/useDawaSaathiStore';
 
 type ActiveRole = 'patient' | 'healthWorker' | 'pharmacy' | 'carrier' | 'admin' | null;
 
+const JUDGE_STORAGE_KEY = 'medirelay_judge_mode';
+
 function LanguageSwitch({
   lang,
   onChange,
-  dark = false,
 }: {
   lang: Language;
   onChange: (l: Language) => void;
-  dark?: boolean;
 }) {
   return (
-    <div
-      className={`inline-flex items-center rounded-full p-0.5 ${
-        dark
-          ? 'bg-slate-800/90 ring-1 ring-slate-700'
-          : 'bg-slate-100 ring-1 ring-slate-200'
-      }`}
-    >
-      <Globe
-        className={`ml-2 mr-1 hidden h-3.5 w-3.5 sm:block ${
-          dark ? 'text-slate-300' : 'text-teal-700'
-        }`}
-      />
+    <div className="inline-flex items-center rounded-full bg-slate-100 p-0.5 ring-1 ring-slate-200">
+      <Globe className="ml-2 mr-1 hidden h-3.5 w-3.5 text-teal-700 sm:block" />
       {(
         [
           { code: 'en', label: 'EN' },
@@ -71,11 +80,7 @@ function LanguageSwitch({
           onClick={() => onChange(item.code)}
           className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
             lang === item.code
-              ? dark
-                ? 'bg-white text-slate-950 shadow-xs'
-                : 'bg-teal-700 text-white shadow-xs'
-              : dark
-              ? 'text-slate-300 hover:text-white'
+              ? 'bg-teal-700 text-white shadow-xs'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -88,8 +93,30 @@ function LanguageSwitch({
 
 export function MediRelayApp() {
   const [activeRole, setActiveRole] = useState<ActiveRole>(null);
+  const [showJudgeDoor, setShowJudgeDoor] = useState(false);
+  const [isJudgeMode, setIsJudgeMode] = useState(false);
   const [lang, setLang] = useState<Language>('en');
   const [emergencyOpen, setEmergencyOpen] = useState(false);
+
+  // Per-role scoped section navigation
+  const [patientSection, setPatientSection] = useState<PatientSection>('medicines');
+  const [hwSection, setHwSection] = useState<HealthWorkerSection>('all');
+  const [pharmacySection, setPharmacySection] = useState<PharmacySection>('all');
+  const [carrierSection, setCarrierSection] = useState<CarrierSection>('all');
+  const [adminSection, setAdminSection] = useState<AdminSection>('all');
+
+  // Public Sign In / Create Account state
+  const [authTab, setAuthTab] = useState<'signin' | 'signup'>('signin');
+  const [signInIdentifier, setSignInIdentifier] = useState('');
+  const [signInSecret, setSignInSecret] = useState('');
+  const [signUpRole, setSignUpRole] = useState<'patient' | 'carrier'>('patient');
+  const [signUpName, setSignUpName] = useState('');
+  const [signUpContact, setSignUpContact] = useState('');
+  const [signUpPassword, setSignUpPassword] = useState('');
+  const [signUpVillage, setSignUpVillage] = useState<string>(VILLAGES[0]);
+  const [signUpMed, setSignUpMed] = useState('Amlodipine 5mg');
+  const [signUpCarrierType, setSignUpCarrierType] = useState<CarrierType>('commuter');
+  const [authError, setAuthError] = useState<string | null>(null);
 
   // Patient session state
   const [selectedResidentId, setSelectedResidentId] = useState<string>('');
@@ -112,6 +139,48 @@ export function MediRelayApp() {
   const store = useDawaSaathiStore();
   const t = TRANSLATIONS[lang];
 
+  useEffect(() => {
+    let active = true;
+    const syncJudge = async () => {
+      if (!active || typeof window === 'undefined') return;
+      const saved = window.sessionStorage.getItem(JUDGE_STORAGE_KEY) === '1';
+      if (saved) setIsJudgeMode(true);
+    };
+    void syncJudge();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const enterRole = (role: Exclude<ActiveRole, null>, judge: boolean) => {
+    setIsJudgeMode(judge);
+    if (typeof window !== 'undefined') {
+      if (judge) {
+        window.sessionStorage.setItem(JUDGE_STORAGE_KEY, '1');
+      } else {
+        window.sessionStorage.removeItem(JUDGE_STORAGE_KEY);
+      }
+    }
+    setActiveRole(role);
+  };
+
+  const signOutToLanding = () => {
+    setActiveRole(null);
+    setShowJudgeDoor(false);
+    setIsJudgeMode(false);
+    setSignInIdentifier('');
+    setSignInSecret('');
+    setAuthError(null);
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(JUDGE_STORAGE_KEY);
+    }
+  };
+
+  const switchRoleInJudgeMode = () => {
+    setActiveRole(null);
+    setShowJudgeDoor(true);
+  };
+
   const activeResident =
     store.households.find((h) => h.id === selectedResidentId) ?? store.households[0];
 
@@ -131,7 +200,100 @@ export function MediRelayApp() {
     [store.custodyLogs.length, store.medicines, store.orders]
   );
 
-  const handlePatientSignUp = async (e: React.FormEvent) => {
+  const residentIncomingCount = useMemo(() => {
+    if (!activeResident) return 0;
+    return store.orders.filter(
+      (o) =>
+        o.household_id === activeResident.id &&
+        (o.status === 'ASSIGNED' ||
+          o.status === 'PICKED_UP' ||
+          o.status === 'ARRIVED' ||
+          o.status === 'FALLBACK_COURIER')
+    ).length;
+  }, [activeResident, store.orders]);
+
+  const residentUnreadMsgs = useMemo(() => {
+    if (!activeResident) return 0;
+    const myOrderIds = new Set(
+      store.orders.filter((o) => o.household_id === activeResident.id).map((o) => o.id)
+    );
+    return store.orderMessages.filter(
+      (m) => myOrderIds.has(m.order_id) && !m.is_read && m.sender_role === 'carrier'
+    ).length;
+  }, [activeResident, store.orderMessages, store.orders]);
+
+  const carrierUnreadMsgs = useMemo(
+    () =>
+      store.orderMessages.filter((m) => !m.is_read && m.sender_role === 'patient')
+        .length,
+    [store.orderMessages]
+  );
+
+  const handleStandardSignIn = (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    const idQuery = signInIdentifier.trim().toLowerCase();
+    if (!idQuery || !signInSecret.trim()) {
+      setAuthError('Please enter your email or phone and password/OTP.');
+      return;
+    }
+
+    // Match carrier if email/name mentions a carrier
+    const matchedCarrier = store.routes.find((r) =>
+      r.carrier_name.toLowerCase().includes(idQuery)
+    );
+    if (matchedCarrier || idQuery.includes('carrier') || idQuery.includes('alex')) {
+      setCarrierName(matchedCarrier?.carrier_name ?? 'Alex Rivera (Daily Commuter)');
+      setCarrierType(matchedCarrier?.carrier_type ?? 'commuter');
+      setCarrierSection('all');
+      enterRole('carrier', false);
+      return;
+    }
+
+    // Match resident by name/phone or default to first resident
+    const matchedHh =
+      store.households.find(
+        (h) =>
+          h.head_name.toLowerCase().includes(idQuery) ||
+          h.phone.toLowerCase().includes(idQuery)
+      ) ?? store.households[0];
+
+    if (matchedHh) {
+      setSelectedResidentId(matchedHh.id);
+    }
+    setPatientSection('medicines');
+    enterRole('patient', false);
+  };
+
+  const handleStandardSignUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    if (!signUpName.trim() || !signUpContact.trim() || !signUpPassword.trim()) {
+      setAuthError('Please fill in your name, contact info, and password.');
+      return;
+    }
+
+    if (signUpRole === 'patient') {
+      const created = await store.registerResident({
+        headName: signUpName,
+        villageName: signUpVillage,
+        phone: signUpContact,
+        medicineName: signUpMed,
+        condition: 'Chronic Care',
+        daysLeft: 12,
+      });
+      setSelectedResidentId(created.id);
+      setPatientSection('medicines');
+      enterRole('patient', false);
+    } else {
+      setCarrierName(signUpName.trim());
+      setCarrierType(signUpCarrierType);
+      setCarrierSection('all');
+      enterRole('carrier', false);
+    }
+  };
+
+  const handleJudgePatientSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pName.trim()) return;
     const created = await store.registerResident({
@@ -146,17 +308,19 @@ export function MediRelayApp() {
     setShowPatientSignUp(false);
     setPName('');
     setPPhone('');
-    setActiveRole('patient');
+    setPatientSection('medicines');
+    enterRole('patient', true);
   };
 
-  const handleCarrierSignUp = (e: React.FormEvent) => {
+  const handleJudgeCarrierSignUp = (e: React.FormEvent) => {
     e.preventDefault();
     if (!cNameInput.trim()) return;
     setCarrierName(cNameInput.trim());
     setCarrierType(cTypeInput);
     setShowCarrierSignUp(false);
     setCNameInput('');
-    setActiveRole('carrier');
+    setCarrierSection('all');
+    enterRole('carrier', true);
   };
 
   const handleSubtleDemoClock = async () => {
@@ -173,43 +337,227 @@ export function MediRelayApp() {
     setTimeout(() => setClockToast(null), 5000);
   };
 
-  const sidebarItems: Array<{
-    id: Exclude<ActiveRole, null>;
-    label: string;
-    badge?: number;
-    icon: React.ReactNode;
-  }> = [
-    {
-      id: 'patient',
-      label: t.roles.patient.title,
-      badge: counts.carrierTransit,
-      icon: <UserCheck className="h-4 w-4" />,
-    },
-    {
-      id: 'healthWorker',
-      label: t.roles.healthWorker.title,
-      badge: counts.lowStock,
-      icon: <HeartHandshake className="h-4 w-4" />,
-    },
-    {
-      id: 'pharmacy',
-      label: t.roles.pharmacy.title,
-      badge: counts.pendingRx,
-      icon: <Building2 className="h-4 w-4" />,
-    },
-    {
-      id: 'carrier',
-      label: t.roles.carrier.title,
-      badge: counts.packedReady,
-      icon: <Truck className="h-4 w-4" />,
-    },
-    {
-      id: 'admin',
-      label: t.roles.admin.title,
-      badge: counts.auditBlocks,
-      icon: <ShieldCheck className="h-4 w-4" />,
-    },
-  ];
+  // Strictly role-scoped sidebar items (short labels so nothing truncates with ...)
+  const scopedNavItems = useMemo(() => {
+    if (activeRole === 'patient') {
+      return [
+        {
+          id: 'medicines',
+          label: 'My Medicines',
+          badge: undefined as number | undefined,
+          icon: <Pill className="h-4 w-4 shrink-0" />,
+          active: patientSection === 'medicines',
+          onSelect: () => setPatientSection('medicines'),
+        },
+        {
+          id: 'deliveries',
+          label: 'Incoming',
+          badge: residentIncomingCount > 0 ? residentIncomingCount : undefined,
+          icon: <Package className="h-4 w-4 shrink-0" />,
+          active: patientSection === 'deliveries',
+          onSelect: () => setPatientSection('deliveries'),
+        },
+        {
+          id: 'messages',
+          label: 'Messages',
+          badge: residentUnreadMsgs > 0 ? residentUnreadMsgs : undefined,
+          icon: <MessageSquare className="h-4 w-4 shrink-0" />,
+          active: patientSection === 'messages',
+          onSelect: () => setPatientSection('messages'),
+        },
+        {
+          id: 'history',
+          label: 'Order History',
+          badge: undefined as number | undefined,
+          icon: <History className="h-4 w-4 shrink-0" />,
+          active: patientSection === 'history',
+          onSelect: () => setPatientSection('history'),
+        },
+      ];
+    }
+
+    if (activeRole === 'healthWorker') {
+      return [
+        {
+          id: 'all',
+          label: 'Overview',
+          badge: undefined,
+          icon: <HeartHandshake className="h-4 w-4 shrink-0" />,
+          active: hwSection === 'all',
+          onSelect: () => setHwSection('all'),
+        },
+        {
+          id: 'roster',
+          label: 'Care Roster',
+          badge: store.households.length,
+          icon: <UserCheck className="h-4 w-4 shrink-0" />,
+          active: hwSection === 'roster',
+          onSelect: () => setHwSection('roster'),
+        },
+        {
+          id: 'register',
+          label: 'Add Resident',
+          badge: undefined,
+          icon: <UserPlus className="h-4 w-4 shrink-0" />,
+          active: hwSection === 'register',
+          onSelect: () => setHwSection('register'),
+        },
+        {
+          id: 'demand',
+          label: 'Zone Demand',
+          badge: counts.lowStock,
+          icon: <Activity className="h-4 w-4 shrink-0" />,
+          active: hwSection === 'demand',
+          onSelect: () => setHwSection('demand'),
+        },
+      ];
+    }
+
+    if (activeRole === 'pharmacy') {
+      return [
+        {
+          id: 'all',
+          label: 'Fulfillment',
+          badge: undefined,
+          icon: <Building2 className="h-4 w-4 shrink-0" />,
+          active: pharmacySection === 'all',
+          onSelect: () => setPharmacySection('all'),
+        },
+        {
+          id: 'pending',
+          label: 'Pending Rx',
+          badge: counts.pendingRx,
+          icon: <Pill className="h-4 w-4 shrink-0" />,
+          active: pharmacySection === 'pending',
+          onSelect: () => setPharmacySection('pending'),
+        },
+        {
+          id: 'shelf',
+          label: 'Active Shelf',
+          badge: store.orders.filter(
+            (o) => o.status === 'PHARMACY_PACKED' || o.status === 'ASSIGNED'
+          ).length,
+          icon: <Package className="h-4 w-4 shrink-0" />,
+          active: pharmacySection === 'shelf',
+          onSelect: () => setPharmacySection('shelf'),
+        },
+        {
+          id: 'history',
+          label: 'Dispatched',
+          badge: undefined,
+          icon: <History className="h-4 w-4 shrink-0" />,
+          active: pharmacySection === 'history',
+          onSelect: () => setPharmacySection('history'),
+        },
+      ];
+    }
+
+    if (activeRole === 'carrier') {
+      return [
+        {
+          id: 'all',
+          label: 'Dashboard',
+          badge: undefined,
+          icon: <Truck className="h-4 w-4 shrink-0" />,
+          active: carrierSection === 'all',
+          onSelect: () => setCarrierSection('all'),
+        },
+        {
+          id: 'wallet',
+          label: 'Wallet',
+          badge: undefined,
+          icon: <Wallet className="h-4 w-4 shrink-0" />,
+          active: carrierSection === 'wallet',
+          onSelect: () => setCarrierSection('wallet'),
+        },
+        {
+          id: 'postTrip',
+          label: 'Post Trip',
+          badge: undefined,
+          icon: <Navigation className="h-4 w-4 shrink-0" />,
+          active: carrierSection === 'postTrip',
+          onSelect: () => setCarrierSection('postTrip'),
+        },
+        {
+          id: 'deliveries',
+          label: 'Deliveries',
+          badge: counts.carrierTransit,
+          icon: <Package className="h-4 w-4 shrink-0" />,
+          active: carrierSection === 'deliveries',
+          onSelect: () => setCarrierSection('deliveries'),
+        },
+        {
+          id: 'messages',
+          label: 'Messages',
+          badge: carrierUnreadMsgs > 0 ? carrierUnreadMsgs : undefined,
+          icon: <MessageSquare className="h-4 w-4 shrink-0" />,
+          active: carrierSection === 'messages',
+          onSelect: () => setCarrierSection('messages'),
+        },
+      ];
+    }
+
+    // Admin sees full system sections
+    return [
+      {
+        id: 'all',
+        label: 'All Operations',
+        badge: undefined,
+        icon: <ShieldCheck className="h-4 w-4 shrink-0" />,
+        active: adminSection === 'all',
+        onSelect: () => setAdminSection('all'),
+      },
+      {
+        id: 'telemetry',
+        label: 'STEM Telemetry',
+        badge: undefined,
+        icon: <Activity className="h-4 w-4 shrink-0" />,
+        active: adminSection === 'telemetry',
+        onSelect: () => setAdminSection('telemetry'),
+      },
+      {
+        id: 'dispatch',
+        label: 'Route Match',
+        badge: counts.packedReady,
+        icon: <Truck className="h-4 w-4 shrink-0" />,
+        active: adminSection === 'dispatch',
+        onSelect: () => setAdminSection('dispatch'),
+      },
+      {
+        id: 'evidence',
+        label: 'Photo Evidence',
+        badge: undefined,
+        icon: <Camera className="h-4 w-4 shrink-0" />,
+        active: adminSection === 'evidence',
+        onSelect: () => setAdminSection('evidence'),
+      },
+      {
+        id: 'audit',
+        label: 'Audit Ledger',
+        badge: counts.auditBlocks,
+        icon: <Lock className="h-4 w-4 shrink-0" />,
+        active: adminSection === 'audit',
+        onSelect: () => setAdminSection('audit'),
+      },
+    ];
+  }, [
+    activeRole,
+    adminSection,
+    carrierSection,
+    carrierUnreadMsgs,
+    counts.auditBlocks,
+    counts.carrierTransit,
+    counts.lowStock,
+    counts.packedReady,
+    counts.pendingRx,
+    hwSection,
+    patientSection,
+    pharmacySection,
+    residentIncomingCount,
+    residentUnreadMsgs,
+    store.households.length,
+    store.orders,
+  ]);
 
   const roleMeta: Record<
     Exclude<ActiveRole, null>,
@@ -261,11 +609,11 @@ export function MediRelayApp() {
     <div className="min-h-screen w-full overflow-x-hidden bg-[#eef2f5] text-slate-900">
       {activeRole === null ? (
         /* =========================================================
-           LANDING "DOOR" — CLEAN HEALTHCARE SAAS + ROLE PORTALS
+           PUBLIC LANDING PAGE (SIGN IN / SIGN UP) + JUDGE ACCESS DOOR
            ========================================================= */
         <>
           <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md print:hidden">
-            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-6">
+            <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-6">
               <div className="flex min-w-0 items-center gap-2.5">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-600 to-cyan-600 text-white shadow-sm">
                   <HeartPulse className="h-5 w-5" />
@@ -294,7 +642,7 @@ export function MediRelayApp() {
             </div>
           </header>
 
-          <main className="mx-auto max-w-6xl space-y-6 px-3 py-5 sm:px-6 sm:py-8">
+          <main className="mx-auto max-w-5xl space-y-5 px-3 py-6 sm:px-6 sm:py-10">
             {/* Local Fallback Banner */}
             {store.isFallbackMode && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 shadow-xs">
@@ -319,507 +667,626 @@ export function MediRelayApp() {
               </div>
             )}
 
-            {/* Healthcare Hero Section (Inspired by Image 2) */}
-            <section className="relative overflow-hidden rounded-[2rem] border border-teal-100 bg-gradient-to-br from-teal-50 via-white to-cyan-50 p-5 shadow-sm sm:p-8">
-              <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
-                <div className="space-y-4 lg:col-span-7">
-                  <div className="inline-flex items-center gap-2 rounded-full border border-teal-200 bg-white px-3 py-1 text-xs font-bold text-teal-800 shadow-2xs">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                    Metro Central ↔ Pine Valley • Oakridge • Riverbend
+            {!showJudgeDoor ? (
+              /* CLEAN PUBLIC SIGN IN / CREATE ACCOUNT CARD */
+              <div className="mx-auto max-w-md space-y-4">
+                <section className="bento-card overflow-hidden p-6 sm:p-7">
+                  <div className="text-center">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-3 py-1 text-[11px] font-bold text-teal-800 ring-1 ring-teal-200">
+                      Pine Valley • Oakridge • Riverbend
+                    </span>
+                    <h2 className="mt-3 text-2xl font-extrabold tracking-tight text-slate-900">
+                      Welcome to {t.appName}
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Sign in to track chronic prescriptions, verify sealed deliveries, or post rural transit trips.
+                    </p>
                   </div>
 
-                  <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
-                    {t.portalTitle}
-                  </h2>
-                  <p className="max-w-xl text-sm leading-relaxed text-slate-600">
-                    {t.portalSubtitle}
-                  </p>
-
-                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  {/* Sign In / Create Account Tabs */}
+                  <div className="mt-5 grid grid-cols-2 gap-1 rounded-full bg-slate-100 p-1">
                     <button
                       type="button"
                       onClick={() => {
-                        if (store.households[0]) {
-                          setSelectedResidentId(store.households[0].id);
-                        }
-                        setActiveRole('patient');
+                        setAuthTab('signin');
+                        setAuthError(null);
                       }}
-                      className="inline-flex items-center gap-2 rounded-full bg-teal-700 px-5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-teal-800"
+                      className={`rounded-full py-2 text-xs font-bold transition ${
+                        authTab === 'signin'
+                          ? 'bg-slate-900 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
                     >
-                      <span>Quick Enter: Patient Portal</span>
-                      <ArrowRight className="h-4 w-4" />
+                      Sign In
                     </button>
                     <button
                       type="button"
-                      onClick={() => setActiveRole('admin')}
-                      className="inline-flex items-center gap-2 rounded-full border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-800 shadow-2xs transition hover:bg-slate-50"
+                      onClick={() => {
+                        setAuthTab('signup');
+                        setAuthError(null);
+                      }}
+                      className={`rounded-full py-2 text-xs font-bold transition ${
+                        authTab === 'signup'
+                          ? 'bg-slate-900 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
                     >
-                      <ShieldCheck className="h-4 w-4 text-teal-700" />
-                      <span>Open Dispatch &amp; Audit</span>
+                      Create Account
                     </button>
                   </div>
 
-                  {/* Mini KPI Telemetry */}
-                  <div className="grid grid-cols-3 gap-2.5 pt-2 sm:max-w-md">
-                    <div className="rounded-2xl bg-white/90 p-3 ring-1 ring-slate-200/80">
-                      <div className="text-[11px] font-semibold text-slate-500">Residents</div>
-                      <div className="mt-0.5 text-lg font-extrabold text-slate-900">
-                        {store.households.length}
+                  {authError && (
+                    <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 ring-1 ring-rose-200">
+                      {authError}
+                    </p>
+                  )}
+
+                  {authTab === 'signin' ? (
+                    <form onSubmit={handleStandardSignIn} className="mt-4 space-y-3">
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">
+                          Email or Phone
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={signInIdentifier}
+                          onChange={(e) => setSignInIdentifier(e.target.value)}
+                          placeholder="e.g., elena@pinevalley.org or +1 555-234-8910"
+                          className="w-full rounded-2xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
+                        />
                       </div>
-                    </div>
-                    <div className="rounded-2xl bg-white/90 p-3 ring-1 ring-slate-200/80">
-                      <div className="text-[11px] font-semibold text-slate-500">Active Trips</div>
-                      <div className="mt-0.5 text-lg font-extrabold text-teal-700">
-                        {store.routes.length}
+
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-700">
+                          Password or Demo OTP
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          value={signInSecret}
+                          onChange={(e) => setSignInSecret(e.target.value)}
+                          placeholder="Enter password or 4-digit OTP"
+                          className="w-full rounded-2xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
+                        />
                       </div>
-                    </div>
-                    <div className="rounded-2xl bg-white/90 p-3 ring-1 ring-slate-200/80">
-                      <div className="text-[11px] font-semibold text-slate-500">Chain Log</div>
-                      <div className="mt-0.5 text-lg font-extrabold text-emerald-700">
-                        {store.custodyLogs.length} ✓
+
+                      <button
+                        type="submit"
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-teal-700 px-4 py-3 text-xs font-extrabold text-white shadow-sm transition hover:bg-teal-800"
+                      >
+                        <LogIn className="h-4 w-4" />
+                        <span>Sign In to MediRelay</span>
+                      </button>
+                    </form>
+                  ) : (
+                    <form onSubmit={(e) => void handleStandardSignUp(e)} className="mt-4 space-y-3">
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSignUpRole('patient')}
+                          className={`rounded-2xl border px-3 py-2 text-xs font-bold transition ${
+                            signUpRole === 'patient'
+                              ? 'border-teal-600 bg-teal-50 text-teal-900'
+                              : 'border-slate-200 bg-white text-slate-600'
+                          }`}
+                        >
+                          Resident / Patient
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSignUpRole('carrier')}
+                          className={`rounded-2xl border px-3 py-2 text-xs font-bold transition ${
+                            signUpRole === 'carrier'
+                              ? 'border-amber-500 bg-amber-50 text-amber-950'
+                              : 'border-slate-200 bg-white text-slate-600'
+                          }`}
+                        >
+                          Community Carrier
+                        </button>
                       </div>
-                    </div>
-                  </div>
+
+                      <input
+                        type="text"
+                        required
+                        value={signUpName}
+                        onChange={(e) => setSignUpName(e.target.value)}
+                        placeholder="Full Name"
+                        className="w-full rounded-2xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-900"
+                      />
+                      <input
+                        type="text"
+                        required
+                        value={signUpContact}
+                        onChange={(e) => setSignUpContact(e.target.value)}
+                        placeholder="Email or Phone (+1 555-0199)"
+                        className="w-full rounded-2xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-900"
+                      />
+                      <input
+                        type="password"
+                        required
+                        value={signUpPassword}
+                        onChange={(e) => setSignUpPassword(e.target.value)}
+                        placeholder="Create Password"
+                        className="w-full rounded-2xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-900"
+                      />
+
+                      {signUpRole === 'patient' ? (
+                        <div className="grid grid-cols-2 gap-2">
+                          <select
+                            value={signUpVillage}
+                            onChange={(e) => setSignUpVillage(e.target.value)}
+                            className="rounded-2xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold"
+                          >
+                            <option value="Pine Valley">Pine Valley (Zone 1)</option>
+                            <option value="Oakridge">Oakridge (Zone 2)</option>
+                            <option value="Riverbend">Riverbend (Zone 3)</option>
+                          </select>
+                          <select
+                            value={signUpMed}
+                            onChange={(e) => setSignUpMed(e.target.value)}
+                            className="rounded-2xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold"
+                          >
+                            <option value="Amlodipine 5mg">Amlodipine 5mg</option>
+                            <option value="Metformin 500mg">Metformin 500mg</option>
+                            <option value="Levothyroxine 50mcg">Levothyroxine 50mcg</option>
+                            <option value="Atorvastatin 10mg">Atorvastatin 10mg</option>
+                          </select>
+                        </div>
+                      ) : (
+                        <select
+                          value={signUpCarrierType}
+                          onChange={(e) => setSignUpCarrierType(e.target.value as CarrierType)}
+                          className="w-full rounded-2xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs font-semibold"
+                        >
+                          <option value="commuter">Daily Commuter</option>
+                          <option value="bus">Transit Bus</option>
+                          <option value="van">Supply / Dairy Van</option>
+                          <option value="health_worker">Rural Health Van</option>
+                        </select>
+                      )}
+
+                      <button
+                        type="submit"
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-slate-900 px-4 py-3 text-xs font-extrabold text-white transition hover:bg-slate-800"
+                      >
+                        <UserPlus className="h-4 w-4 text-[#c8f547]" />
+                        <span>Create Account &amp; Continue</span>
+                      </button>
+                    </form>
+                  )}
+                </section>
+
+                {/* Subtle Secondary Judge Demo Access Button */}
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowJudgeDoor(true)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-2xs transition hover:bg-slate-50 hover:text-slate-950"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 text-teal-700" />
+                    <span>Judge Demo Access</span>
+                  </button>
                 </div>
-
-                {/* Right Floating Network Card Stack */}
-                <div className="lg:col-span-5">
-                  <div className="rounded-3xl bg-[#14171a] p-5 text-white shadow-xl">
-                    <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300">
-                        <Activity className="h-4 w-4" />
-                        Corridor Telemetry
-                      </span>
-                      <span className="rounded-full bg-[#c8f547] px-2.5 py-0.5 text-[10px] font-extrabold text-slate-950">
-                        LIVE NETWORK
-                      </span>
-                    </div>
-
-                    <div className="mt-4 space-y-2.5">
-                      <div className="flex items-center justify-between rounded-2xl bg-white/10 p-3">
-                        <div>
-                          <div className="text-xs font-bold">Generic Rx Savings</div>
-                          <div className="text-[11px] text-slate-300">
-                            Metformin 500mg • $45 → $9
-                          </div>
-                        </div>
-                        <span className="rounded-full bg-emerald-400/20 px-2.5 py-1 text-xs font-extrabold text-emerald-300">
-                          -80%
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between rounded-2xl bg-white/10 p-3">
-                        <div>
-                          <div className="text-xs font-bold">Blind Carrier Privacy</div>
-                          <div className="text-[11px] text-slate-300">
-                            Zero PHI exposed on transit routes
-                          </div>
-                        </div>
-                        <Lock className="h-4 w-4 text-amber-300" />
-                      </div>
-
-                      <div className="flex items-center justify-between rounded-2xl bg-white/10 p-3">
-                        <div>
-                          <div className="text-xs font-bold">Two-Key Escrow Release</div>
-                          <div className="text-[11px] text-slate-300">
-                            QR Seal + 4-Digit OTP + Bag Photo
-                          </div>
-                        </div>
-                        <CheckCircle2 className="h-4 w-4 text-[#c8f547]" />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* Vibrant Teal Portal Strip + Role Entry Cards */}
-            {store.loading ? (
-              <div className="bento-card p-8 text-center text-sm font-medium text-slate-500">
-                Loading MediRelay supply network…
               </div>
             ) : (
+              /* JUDGE DEMO ACCESS PANEL (ALL 5 ROLE PORTALS + BACK TO SIGN IN) */
               <section className="rounded-[2rem] bg-gradient-to-br from-teal-700 via-teal-600 to-cyan-700 p-4 shadow-sm sm:p-6">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-white">
                   <div>
-                    <h3 className="text-lg font-extrabold">Role Sign-In &amp; Onboarding</h3>
+                    <button
+                      type="button"
+                      onClick={() => setShowJudgeDoor(false)}
+                      className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold text-white ring-1 ring-white/25 hover:bg-white/25"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      <span>Back to Sign In</span>
+                    </button>
+                    <h3 className="text-lg font-extrabold">
+                      Judge Demo Access — Role Sign-In &amp; Onboarding
+                    </h3>
                     <p className="text-xs text-teal-100">
                       Select any stakeholder workspace below — all data syncs across portals in real time.
                     </p>
                   </div>
-                  <span className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold ring-1 ring-white/25">
-                    5 Connected Roles
+                  <span className="rounded-full bg-[#c8f547] px-3 py-1 text-[11px] font-extrabold text-slate-950">
+                    Judge Mode Active
                   </span>
                 </div>
 
-                <div className="space-y-3.5">
-                  {/* 1. Patient / Resident Card */}
-                  <div className="rounded-3xl bg-white p-4 shadow-sm sm:p-5">
-                    <div className="flex items-start gap-3">
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-teal-100 text-teal-800">
-                        <UserCheck className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h4 className="text-base font-extrabold text-slate-900">
-                            1. {t.roles.patient.title}
-                          </h4>
-                          <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-800">
-                            Medicines + Receiver Hand-Over
-                          </span>
+                {store.loading ? (
+                  <div className="bento-card p-8 text-center text-sm font-medium text-slate-500">
+                    Loading MediRelay workspaces…
+                  </div>
+                ) : (
+                  <div className="space-y-3.5">
+                    {/* 1. Patient / Resident Card */}
+                    <div className="rounded-3xl bg-white p-4 shadow-sm sm:p-5">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-teal-100 text-teal-800">
+                          <UserCheck className="h-5 w-5" />
                         </div>
-                        <p className="mt-0.5 text-xs text-slate-500">{t.roles.patient.desc}</p>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h4 className="text-base font-extrabold text-slate-900">
+                              1. {t.roles.patient.title}
+                            </h4>
+                            <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-800">
+                              Medicines + Receiver Hand-Over
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-slate-500">{t.roles.patient.desc}</p>
 
-                        <div className="mt-3 flex flex-wrap gap-1.5">
-                          {store.households.slice(0, 3).map((hh) => (
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            {store.households.slice(0, 3).map((hh) => (
+                              <button
+                                key={hh.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedResidentId(hh.id);
+                                  setPatientSection('medicines');
+                                  enterRole('patient', true);
+                                }}
+                                className="rounded-full bg-teal-700 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-teal-800"
+                              >
+                                Demo Login: {hh.head_name} ({hh.village_name})
+                              </button>
+                            ))}
                             <button
-                              key={hh.id}
                               type="button"
-                              onClick={() => {
-                                setSelectedResidentId(hh.id);
-                                setActiveRole('patient');
-                              }}
-                              className="rounded-full bg-teal-700 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-teal-800"
+                              onClick={() => setShowPatientSignUp((v) => !v)}
+                              className="inline-flex items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-3.5 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100"
                             >
-                              Demo Login: {hh.head_name} ({hh.village_name})
-                            </button>
-                          ))}
-                          <button
-                            type="button"
-                            onClick={() => setShowPatientSignUp((v) => !v)}
-                            className="inline-flex items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-3.5 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100"
-                          >
-                            <UserPlus className="h-3.5 w-3.5" />
-                            <span>
-                              {showPatientSignUp ? 'Hide Sign Up' : 'Resident Sign Up'}
-                            </span>
-                          </button>
-                        </div>
-
-                        {showPatientSignUp && (
-                          <form
-                            onSubmit={(e) => void handlePatientSignUp(e)}
-                            className="mt-3 grid grid-cols-1 gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2"
-                          >
-                            <input
-                              type="text"
-                              required
-                              value={pName}
-                              onChange={(e) => setPName(e.target.value)}
-                              placeholder="Full Name"
-                              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                            />
-                            <select
-                              value={pVillage}
-                              onChange={(e) => setPVillage(e.target.value)}
-                              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-                            >
-                              <option value="Pine Valley">Pine Valley (Zone 1)</option>
-                              <option value="Oakridge">Oakridge (Zone 2)</option>
-                              <option value="Riverbend">Riverbend (Zone 3)</option>
-                            </select>
-                            <input
-                              type="text"
-                              value={pPhone}
-                              onChange={(e) => setPPhone(e.target.value)}
-                              placeholder="Phone (+1 555-0144)"
-                              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                            />
-                            <select
-                              value={pMed}
-                              onChange={(e) => setPMed(e.target.value)}
-                              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-                            >
-                              <option value="Amlodipine 5mg">Amlodipine 5mg</option>
-                              <option value="Metformin 500mg">Metformin 500mg</option>
-                              <option value="Levothyroxine 50mcg">Levothyroxine 50mcg</option>
-                              <option value="Atorvastatin 10mg">Atorvastatin 10mg</option>
-                            </select>
-                            <input
-                              type="text"
-                              value={pCond}
-                              onChange={(e) => setPCond(e.target.value)}
-                              placeholder="Condition (e.g., Hypertension)"
-                              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:col-span-2"
-                            />
-                            <button
-                              type="submit"
-                              className="sm:col-span-2 rounded-xl bg-slate-900 py-2 text-xs font-bold text-white hover:bg-slate-800"
-                            >
-                              Create Resident Account &amp; Enter
-                            </button>
-                          </form>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 2 & 3. Health Worker & Partner Pharmacy */}
-                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => setActiveRole('healthWorker')}
-                      className="flex flex-col justify-between rounded-3xl bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5"
-                    >
-                      <div className="flex items-start gap-3">
-                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-sky-100 text-sky-800">
-                          <HeartHandshake className="h-5 w-5" />
-                        </div>
-                        <div className="min-w-0">
-                          <h4 className="text-sm font-extrabold text-slate-900">
-                            2. {t.roles.healthWorker.title}
-                          </h4>
-                          <p className="mt-1 text-xs text-slate-500">
-                            {t.roles.healthWorker.desc}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="mt-4 inline-flex items-center gap-1.5 self-start rounded-full bg-sky-700 px-3.5 py-1.5 text-xs font-bold text-white">
-                        <span>Enter Assisted Care Portal</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setActiveRole('pharmacy')}
-                      className="flex flex-col justify-between rounded-3xl bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5"
-                    >
-                      <div className="flex items-start gap-3">
-                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-800">
-                          <Building2 className="h-5 w-5" />
-                        </div>
-                        <div className="min-w-0">
-                          <h4 className="text-sm font-extrabold text-slate-900">
-                            3. {t.roles.pharmacy.title}
-                          </h4>
-                          <p className="mt-1 text-xs text-slate-500">
-                            {t.roles.pharmacy.desc}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="mt-4 inline-flex items-center gap-1.5 self-start rounded-full bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white">
-                        <span>Enter Metro Central Pharmacy</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </span>
-                    </button>
-                  </div>
-
-                  {/* 4. Community Carrier Card */}
-                  <div className="rounded-3xl bg-white p-4 shadow-sm sm:p-5">
-                    <div className="flex items-start gap-3">
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
-                        <Truck className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h4 className="text-base font-extrabold text-slate-900">
-                            4. {t.roles.carrier.title}
-                          </h4>
-                          <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
-                            Trip Posting + Blind Privacy
-                          </span>
-                        </div>
-                        <p className="mt-0.5 text-xs text-slate-500">{t.roles.carrier.desc}</p>
-
-                        <div className="mt-3 flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCarrierName('Alex Rivera (Daily Commuter)');
-                              setCarrierType('commuter');
-                              setActiveRole('carrier');
-                            }}
-                            className="rounded-full bg-amber-600 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-amber-700"
-                          >
-                            Demo Login: Alex Rivera (Commuter)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCarrierName('County Transit Bus #402');
-                              setCarrierType('bus');
-                              setActiveRole('carrier');
-                            }}
-                            className="rounded-full bg-slate-800 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-slate-900"
-                          >
-                            Demo Login: County Transit Bus #402
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShowCarrierSignUp((v) => !v)}
-                            className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
-                          >
-                            <UserPlus className="h-3.5 w-3.5" />
-                            <span>
-                              {showCarrierSignUp ? 'Hide Sign Up' : 'Carrier Sign Up'}
-                            </span>
-                          </button>
-                        </div>
-
-                        {showCarrierSignUp && (
-                          <form
-                            onSubmit={handleCarrierSignUp}
-                            className="mt-3 grid grid-cols-1 gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2"
-                          >
-                            <input
-                              type="text"
-                              required
-                              value={cNameInput}
-                              onChange={(e) => setCNameInput(e.target.value)}
-                              placeholder="Carrier / Driver Name"
-                              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                            />
-                            <select
-                              value={cTypeInput}
-                              onChange={(e) => setCTypeInput(e.target.value as CarrierType)}
-                              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-                            >
-                              <option value="commuter">Daily Commuter</option>
-                              <option value="bus">Transit Bus</option>
-                              <option value="van">Supply / Dairy Van</option>
-                              <option value="health_worker">Rural Health Van</option>
-                            </select>
-                            <div className="flex items-center justify-between gap-2 sm:col-span-2">
-                              <span className="text-[11px] font-semibold text-emerald-700">
-                                ✓ Gov ID Verification Ready
+                              <UserPlus className="h-3.5 w-3.5" />
+                              <span>
+                                {showPatientSignUp ? 'Hide Sign Up' : 'Resident Sign Up'}
                               </span>
+                            </button>
+                          </div>
+
+                          {showPatientSignUp && (
+                            <form
+                              onSubmit={(e) => void handleJudgePatientSignUp(e)}
+                              className="mt-3 grid grid-cols-1 gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2"
+                            >
+                              <input
+                                type="text"
+                                required
+                                value={pName}
+                                onChange={(e) => setPName(e.target.value)}
+                                placeholder="Full Name"
+                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                              />
+                              <select
+                                value={pVillage}
+                                onChange={(e) => setPVillage(e.target.value)}
+                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                              >
+                                <option value="Pine Valley">Pine Valley (Zone 1)</option>
+                                <option value="Oakridge">Oakridge (Zone 2)</option>
+                                <option value="Riverbend">Riverbend (Zone 3)</option>
+                              </select>
+                              <input
+                                type="text"
+                                value={pPhone}
+                                onChange={(e) => setPPhone(e.target.value)}
+                                placeholder="Phone (+1 555-0144)"
+                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                              />
+                              <select
+                                value={pMed}
+                                onChange={(e) => setPMed(e.target.value)}
+                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                              >
+                                <option value="Amlodipine 5mg">Amlodipine 5mg</option>
+                                <option value="Metformin 500mg">Metformin 500mg</option>
+                                <option value="Levothyroxine 50mcg">Levothyroxine 50mcg</option>
+                                <option value="Atorvastatin 10mg">Atorvastatin 10mg</option>
+                              </select>
+                              <input
+                                type="text"
+                                value={pCond}
+                                onChange={(e) => setPCond(e.target.value)}
+                                placeholder="Condition (e.g., Hypertension)"
+                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:col-span-2"
+                              />
                               <button
                                 type="submit"
-                                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
+                                className="sm:col-span-2 rounded-xl bg-slate-900 py-2 text-xs font-bold text-white hover:bg-slate-800"
                               >
-                                Register &amp; Post Trip
+                                Create Resident Account &amp; Enter
                               </button>
-                            </div>
-                          </form>
-                        )}
+                            </form>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* 5. System Dispatch & Audit Log */}
-                  <button
-                    type="button"
-                    onClick={() => setActiveRole('admin')}
-                    className="flex w-full flex-wrap items-center justify-between gap-3 rounded-3xl bg-[#14171a] p-4 text-left text-white shadow-sm transition hover:bg-slate-900 sm:p-5"
-                  >
-                    <div className="flex min-w-0 flex-1 items-start gap-3">
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#c8f547] text-slate-950">
-                        <ShieldCheck className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <h4 className="text-base font-extrabold">
-                          5. {t.roles.admin.title}
-                        </h4>
-                        <p className="mt-0.5 text-xs text-slate-300">{t.roles.admin.desc}</p>
+                    {/* 2 & 3. Health Worker & Partner Pharmacy */}
+                    <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHwSection('all');
+                          enterRole('healthWorker', true);
+                        }}
+                        className="flex flex-col justify-between rounded-3xl bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-sky-100 text-sky-800">
+                            <HeartHandshake className="h-5 w-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <h4 className="text-sm font-extrabold text-slate-900">
+                              2. {t.roles.healthWorker.title}
+                            </h4>
+                            <p className="mt-1 text-xs text-slate-500">
+                              {t.roles.healthWorker.desc}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="mt-4 inline-flex items-center gap-1.5 self-start rounded-full bg-sky-700 px-3.5 py-1.5 text-xs font-bold text-white">
+                          <span>Enter Assisted Care Portal</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPharmacySection('all');
+                          enterRole('pharmacy', true);
+                        }}
+                        className="flex flex-col justify-between rounded-3xl bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-800">
+                            <Building2 className="h-5 w-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <h4 className="text-sm font-extrabold text-slate-900">
+                              3. {t.roles.pharmacy.title}
+                            </h4>
+                            <p className="mt-1 text-xs text-slate-500">
+                              {t.roles.pharmacy.desc}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="mt-4 inline-flex items-center gap-1.5 self-start rounded-full bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white">
+                          <span>Enter Metro Central Pharmacy</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </span>
+                      </button>
+                    </div>
+
+                    {/* 4. Community Carrier Card */}
+                    <div className="rounded-3xl bg-white p-4 shadow-sm sm:p-5">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
+                          <Truck className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h4 className="text-base font-extrabold text-slate-900">
+                              4. {t.roles.carrier.title}
+                            </h4>
+                            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                              Trip Posting + Blind Privacy
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-slate-500">{t.roles.carrier.desc}</p>
+
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCarrierName('Alex Rivera (Daily Commuter)');
+                                setCarrierType('commuter');
+                                setCarrierSection('all');
+                                enterRole('carrier', true);
+                              }}
+                              className="rounded-full bg-amber-600 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-amber-700"
+                            >
+                              Demo Login: Alex Rivera (Commuter)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCarrierName('County Transit Bus #402');
+                                setCarrierType('bus');
+                                setCarrierSection('all');
+                                enterRole('carrier', true);
+                              }}
+                              className="rounded-full bg-slate-800 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-slate-900"
+                            >
+                              Demo Login: County Transit Bus #402
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowCarrierSignUp((v) => !v)}
+                              className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                            >
+                              <UserPlus className="h-3.5 w-3.5" />
+                              <span>
+                                {showCarrierSignUp ? 'Hide Sign Up' : 'Carrier Sign Up'}
+                              </span>
+                            </button>
+                          </div>
+
+                          {showCarrierSignUp && (
+                            <form
+                              onSubmit={handleJudgeCarrierSignUp}
+                              className="mt-3 grid grid-cols-1 gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2"
+                            >
+                              <input
+                                type="text"
+                                required
+                                value={cNameInput}
+                                onChange={(e) => setCNameInput(e.target.value)}
+                                placeholder="Carrier / Driver Name"
+                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                              />
+                              <select
+                                value={cTypeInput}
+                                onChange={(e) => setCTypeInput(e.target.value as CarrierType)}
+                                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                              >
+                                <option value="commuter">Daily Commuter</option>
+                                <option value="bus">Transit Bus</option>
+                                <option value="van">Supply / Dairy Van</option>
+                                <option value="health_worker">Rural Health Van</option>
+                              </select>
+                              <div className="flex items-center justify-between gap-2 sm:col-span-2">
+                                <span className="text-[11px] font-semibold text-emerald-700">
+                                  ✓ Gov ID Verification Ready
+                                </span>
+                                <button
+                                  type="submit"
+                                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
+                                >
+                                  Register &amp; Post Trip
+                                </button>
+                              </div>
+                            </form>
+                          )}
+                        </div>
                       </div>
                     </div>
-                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#c8f547] px-4 py-2 text-xs font-extrabold text-slate-950">
-                      <span>Open Admin View</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </span>
-                  </button>
-                </div>
+
+                    {/* 5. System Dispatch & Audit Log */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdminSection('all');
+                        enterRole('admin', true);
+                      }}
+                      className="flex w-full flex-wrap items-center justify-between gap-3 rounded-3xl bg-[#14171a] p-4 text-left text-white shadow-sm transition hover:bg-slate-900 sm:p-5"
+                    >
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#c8f547] text-slate-950">
+                          <ShieldCheck className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-base font-extrabold">
+                            5. {t.roles.admin.title}
+                          </h4>
+                          <p className="mt-0.5 text-xs text-slate-300">{t.roles.admin.desc}</p>
+                        </div>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#c8f547] px-4 py-2 text-xs font-extrabold text-slate-950">
+                        <span>Open Admin View</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+                  </div>
+                )}
               </section>
             )}
           </main>
         </>
       ) : (
         /* =========================================================
-           BENTO WORKSPACE SHELL (DARK SIDEBAR + LIGHT BENTO CANVAS)
+           ROLE-SCOPED WORKSPACE SHELL
            ========================================================= */
         <div className="mx-auto flex min-h-screen max-w-[1440px]">
-          {/* Desktop Dark Obsidian Sidebar (Image 1 aesthetic) */}
+          {/* Desktop Role-Scoped Dark Sidebar */}
           <aside className="hidden w-64 shrink-0 flex-col justify-between bg-[#14171a] p-5 text-white lg:flex print:hidden">
             <div>
-              <button
-                type="button"
-                onClick={() => setActiveRole(null)}
-                className="flex items-center gap-2.5 text-left"
-              >
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#c8f547] text-slate-950">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#c8f547] text-slate-950">
                   <HeartPulse className="h-5 w-5" />
                 </div>
                 <div>
                   <div className="text-base font-extrabold tracking-tight">{t.appName}</div>
                   <div className="text-[10px] font-medium text-slate-400">
-                    Rural Rx Network
+                    {roleMeta[activeRole].title}
                   </div>
                 </div>
-              </button>
+              </div>
 
-              <nav className="mt-7 space-y-1.5" aria-label="Workspace Navigation">
-                {sidebarItems.map((item) => {
-                  const isActive = activeRole === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setActiveRole(item.id)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-full px-3.5 py-2.5 text-xs font-bold transition ${
-                        isActive
-                          ? 'bg-white text-slate-950 shadow-sm'
-                          : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        {item.icon}
-                        <span className="truncate">{item.label}</span>
+              {/* Strictly Role-Scoped Navigation Items (Zero cross-role leaks) */}
+              <nav className="mt-7 space-y-1.5" aria-label="Role Navigation">
+                {scopedNavItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={item.onSelect}
+                    className={`flex w-full items-center justify-between gap-2 rounded-full px-3.5 py-2.5 text-xs font-bold transition ${
+                      item.active
+                        ? 'bg-white text-slate-950 shadow-sm'
+                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 whitespace-nowrap">
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </span>
+                    {typeof item.badge === 'number' && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                          item.active
+                            ? 'bg-[#c8f547] text-slate-950'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {item.badge}
                       </span>
-                      {typeof item.badge === 'number' && (
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
-                            isActive
-                              ? 'bg-[#c8f547] text-slate-950'
-                              : 'bg-slate-800 text-slate-300'
-                          }`}
-                        >
-                          {item.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+                    )}
+                  </button>
+                ))}
               </nav>
             </div>
 
-            {/* Bottom Vibrant Lime Action Card (Image 1 aesthetic) */}
-            <div className="space-y-3">
-              <div className="rounded-3xl bg-[#c8f547] p-4 text-slate-950">
-                <div className="flex items-center gap-1.5 text-xs font-extrabold">
-                  <Sparkles className="h-4 w-4" />
-                  <span>Judge Demo Controls</span>
-                </div>
-                <p className="mt-1 text-[11px] font-medium text-slate-800">
-                  Advance corridor time or trigger emergency protocols anytime.
-                </p>
-                <div className="mt-3 space-y-1.5">
+            {/* Bottom Sidebar Controls */}
+            <div className="space-y-2.5">
+              {/* ONLY Admin sees Demo Clock & Cross-Role Telemetry Controls */}
+              {activeRole === 'admin' && (
+                <div className="rounded-3xl bg-[#c8f547] p-4 text-slate-950">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                    <Sparkles className="h-4 w-4" />
+                    <span>Admin Demo Clock</span>
+                  </div>
+                  <p className="mt-1 text-[11px] font-medium text-slate-800">
+                    Advance corridor time or simulate arrival across the network.
+                  </p>
                   <button
                     type="button"
                     onClick={() => void handleSubtleDemoClock()}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-full bg-slate-950 px-3 py-2 text-xs font-bold text-white transition hover:bg-slate-800"
+                    className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-full bg-slate-950 px-3 py-2 text-xs font-bold text-white transition hover:bg-slate-800"
                   >
                     <CalendarPlus className="h-3.5 w-3.5 text-[#c8f547]" />
                     <span>+1 Day Demo Clock</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setEmergencyOpen(true)}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-full bg-rose-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-rose-700"
-                  >
-                    <Phone className="h-3.5 w-3.5" />
-                    <span>{t.emergency911}</span>
-                  </button>
                 </div>
-              </div>
+              )}
 
               <button
                 type="button"
-                onClick={() => setActiveRole(null)}
+                onClick={() => setEmergencyOpen(true)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-full bg-rose-600 px-3 py-2.5 text-xs font-extrabold text-white transition hover:bg-rose-500"
+              >
+                <Phone className="h-3.5 w-3.5" />
+                <span>{t.emergency911}</span>
+              </button>
+
+              {isJudgeMode && (
+                <button
+                  type="button"
+                  onClick={switchRoleInJudgeMode}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-full border border-slate-700 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Switch Role (Judge Mode)</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={signOutToLanding}
                 className="flex w-full items-center justify-center gap-2 rounded-full border border-slate-700 px-3 py-2 text-xs font-bold text-slate-300 transition hover:bg-white/10 hover:text-white"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                <span>{t.switchRole}</span>
+                <span>Sign Out</span>
               </button>
             </div>
           </aside>
@@ -829,7 +1296,6 @@ export function MediRelayApp() {
             {/* Workspace Top Bar */}
             <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-[#eef2f5]/95 backdrop-blur-md print:hidden">
               <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-6">
-                {/* User / Role Avatar Pill */}
                 <div className="flex min-w-0 items-center gap-2.5">
                   <div
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-extrabold text-white shadow-xs ${roleMeta[activeRole].accent}`}
@@ -846,26 +1312,27 @@ export function MediRelayApp() {
                   </div>
                 </div>
 
-                {/* Controls */}
                 <div className="flex max-w-full flex-wrap items-center gap-1.5">
                   <LanguageSwitch lang={lang} onChange={setLang} />
 
-                  <button
-                    type="button"
-                    onClick={() => void handleSubtleDemoClock()}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-800 shadow-2xs transition hover:bg-slate-50 lg:hidden"
-                  >
-                    <CalendarPlus className="h-3.5 w-3.5 text-teal-700" />
-                    <span>+1 Day</span>
-                  </button>
+                  {isJudgeMode && (
+                    <button
+                      type="button"
+                      onClick={switchRoleInJudgeMode}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      <ArrowLeft className="h-3 w-3" />
+                      <span>Switch Role (Judge Mode)</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
-                    onClick={() => setActiveRole(null)}
+                    onClick={signOutToLanding}
                     className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-slate-800"
                   >
                     <LogOut className="h-3.5 w-3.5" />
-                    <span>{t.switchRole}</span>
+                    <span>Sign Out</span>
                   </button>
 
                   <button
@@ -877,6 +1344,36 @@ export function MediRelayApp() {
                     <span>{t.emergency911}</span>
                   </button>
                 </div>
+              </div>
+
+              {/* Mobile Role-Scoped Pill Bar (<lg) */}
+              <div className="mx-auto flex max-w-5xl gap-1.5 overflow-x-auto px-3 pb-2.5 lg:hidden no-scrollbar">
+                {scopedNavItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={item.onSelect}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+                      item.active
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white text-slate-700 ring-1 ring-slate-200'
+                    }`}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                    {typeof item.badge === 'number' && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-extrabold ${
+                          item.active
+                            ? 'bg-[#c8f547] text-slate-950'
+                            : 'bg-slate-100 text-slate-800'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                ))}
               </div>
             </header>
 
@@ -910,14 +1407,26 @@ export function MediRelayApp() {
                 </div>
               )}
 
+              {!store.isFallbackMode && store.messagesTableMissing && (
+                <div className="flex items-center gap-2 rounded-2xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs font-semibold text-sky-950">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-sky-700" />
+                  <span>
+                    Live Messaging is running locally because <code>order_messages</code> table has not been created in Supabase yet. Run the updated <code>supabase/schema.sql</code> to enable Realtime sync across devices.
+                  </span>
+                </div>
+              )}
+
               {activeRole === 'patient' && activeResident && (
                 <PatientPortalView
                   t={t}
+                  activeSection={patientSection}
+                  onSectionChange={setPatientSection}
                   resident={activeResident}
                   medicines={store.medicines}
                   orders={store.orders}
                   routes={store.routes}
                   custodyLogs={store.custodyLogs}
+                  orderMessages={store.orderMessages}
                   onRequestRefill={(hhId, medName, rxPhotoUrl) =>
                     store.createRefillOrder({
                       householdId: hhId,
@@ -932,6 +1441,8 @@ export function MediRelayApp() {
                   onReportMissingItem={store.reportMissingItemHandover}
                   onReportDamaged={(orderId) => store.reportDamagedSeal(orderId)}
                   onRateCarrier={store.rateCarrier}
+                  onSendMessage={store.sendOrderMessage}
+                  onMarkMessagesRead={store.markOrderMessagesRead}
                   onOpenEmergency={() => setEmergencyOpen(true)}
                 />
               )}
@@ -939,6 +1450,7 @@ export function MediRelayApp() {
               {activeRole === 'healthWorker' && (
                 <HealthWorkerView
                   t={t}
+                  activeSection={hwSection}
                   households={store.households}
                   medicines={store.medicines}
                   orders={store.orders}
@@ -957,6 +1469,7 @@ export function MediRelayApp() {
               {activeRole === 'pharmacy' && (
                 <PharmacyView
                   t={t}
+                  activeSection={pharmacySection}
                   households={store.households}
                   orders={store.orders}
                   routes={store.routes}
@@ -971,11 +1484,13 @@ export function MediRelayApp() {
               {activeRole === 'carrier' && (
                 <CarrierView
                   t={t}
+                  activeSection={carrierSection}
                   carrierName={carrierName}
                   carrierType={carrierType}
                   households={store.households}
                   orders={store.orders}
                   routes={store.routes}
+                  orderMessages={store.orderMessages}
                   onPostTrip={store.postCarrierTrip}
                   onConfirmPickup={store.confirmCarrierPickup}
                   onMarkArrived={store.markCarrierArrived}
@@ -983,12 +1498,15 @@ export function MediRelayApp() {
                   onCompleteAlternateHandover={store.completeAlternateHandover}
                   onToggleReceiverPunctual={store.toggleReceiverPunctual}
                   onReportMissingItem={store.reportMissingItemHandover}
+                  onSendMessage={store.sendOrderMessage}
+                  onMarkMessagesRead={store.markOrderMessagesRead}
                 />
               )}
 
               {activeRole === 'admin' && (
                 <AdminDispatchAuditView
                   t={t}
+                  activeSection={adminSection}
                   households={store.households}
                   orders={store.orders}
                   routes={store.routes}

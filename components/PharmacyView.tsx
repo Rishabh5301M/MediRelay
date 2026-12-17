@@ -19,8 +19,11 @@ import { CameraCaptureModal } from './CameraCaptureModal';
 import type { TranslationPack } from '@/lib/translations';
 import type { HouseholdRecord, OrderRecord, RouteRecord } from '@/lib/types';
 
+export type PharmacySection = 'all' | 'pending' | 'shelf' | 'history';
+
 interface PharmacyViewProps {
   t: TranslationPack;
+  activeSection?: PharmacySection;
   households: HouseholdRecord[];
   orders: OrderRecord[];
   routes: RouteRecord[];
@@ -40,6 +43,7 @@ const REJECTION_REASONS = [
 
 export function PharmacyView({
   t,
+  activeSection = 'all',
   households,
   orders,
   routes,
@@ -157,6 +161,7 @@ export function PharmacyView({
       </section>
 
       {/* Pending Refill Requests (Rx Photo + Generic Discount + Camera Seal + Reject/Cancel) */}
+      {(activeSection === 'all' || activeSection === 'pending') && (
       <section className="bento-card p-5">
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-sm font-extrabold text-slate-900">{t.pharmacy.pendingTitle}</h3>
@@ -374,8 +379,10 @@ export function PharmacyView({
           </div>
         )}
       </section>
+      )}
 
       {/* Active Sealed Shelf (ONLY PHARMACY_PACKED or ASSIGNED waiting for pickup) */}
+      {(activeSection === 'all' || activeSection === 'shelf') && (
       <section className="bento-card p-5">
         <div className="mb-3 flex items-center justify-between">
           <div>
@@ -450,8 +457,10 @@ export function PharmacyView({
           </div>
         )}
       </section>
+      )}
 
       {/* Collapsed Handed Over / Dispatched History Toggle */}
+      {(activeSection === 'all' || activeSection === 'history') && (
       <section className="bento-card p-4">
         <button
           type="button"
@@ -459,14 +468,14 @@ export function PharmacyView({
           className="flex w-full items-center justify-between text-left text-xs font-extrabold text-slate-800"
         >
           <span>Handed Over / Dispatched History ({dispatchedHistory.length})</span>
-          {showHistory ? (
+          {showHistory || activeSection === 'history' ? (
             <ChevronUp className="h-4 w-4 text-slate-500" />
           ) : (
             <ChevronDown className="h-4 w-4 text-slate-500" />
           )}
         </button>
 
-        {showHistory && (
+        {(showHistory || activeSection === 'history') && (
           <div className="mt-3 space-y-2">
             {dispatchedHistory.length === 0 ? (
               <p className="text-xs text-slate-500">No dispatched packages yet.</p>
@@ -509,6 +518,7 @@ export function PharmacyView({
           </div>
         )}
       </section>
+      )}
 
       {/* In-App Camera Modal for Sealed Bag Photo */}
       <CameraCaptureModal

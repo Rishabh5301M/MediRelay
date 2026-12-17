@@ -7,6 +7,7 @@ import {
   buildSeedCustodyLogs,
   SEED_HOUSEHOLDS,
   SEED_MEDICINES,
+  SEED_ORDER_MESSAGES,
   SEED_ORDERS,
   SEED_ROUTES,
 } from './seedData';
@@ -16,6 +17,7 @@ import type {
   CustodyLogRow,
   HouseholdMedicineRecord,
   HouseholdRecord,
+  OrderMessageRecord,
   OrderRecord,
   OrderStatus,
   PrescriptionSource,
@@ -49,10 +51,12 @@ export function useDawaSaathiStore() {
   const [routes, setRoutes] = useState<RouteRecord[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [custodyLogs, setCustodyLogs] = useState<CustodyLogRow[]>([]);
+  const [orderMessages, setOrderMessages] = useState<OrderMessageRecord[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [resetting, setResetting] = useState(false);
   const [isFallbackMode, setIsFallbackMode] = useState(false);
+  const [messagesTableMissing, setMessagesTableMissing] = useState(false);
   const [dbMessage, setDbMessage] = useState<string | null>(null);
   const [recentPickupBanner, setRecentPickupBanner] = useState<string | null>(null);
 
@@ -63,7 +67,9 @@ export function useDawaSaathiStore() {
     setRoutes(SEED_ROUTES);
     setOrders(SEED_ORDERS);
     setCustodyLogs(logs);
+    setOrderMessages(SEED_ORDER_MESSAGES);
     setIsFallbackMode(true);
+    setMessagesTableMissing(false);
     setRecentPickupBanner(null);
     if (reason) setDbMessage(reason);
   }, []);
@@ -72,12 +78,13 @@ export function useDawaSaathiStore() {
     async (withSpinner = true) => {
       if (withSpinner) setLoading(true);
       try {
-        const [hhRes, medRes, routeRes, ordRes, logRes] = await Promise.all([
+        const [hhRes, medRes, routeRes, ordRes, logRes, msgRes] = await Promise.all([
           supabase.from('households').select('*').order('zone', { ascending: true }),
           supabase.from('household_medicines').select('*').order('days_left', { ascending: true }),
           supabase.from('routes').select('*').order('reliability_score', { ascending: false }),
           supabase.from('orders').select('*').order('created_at', { ascending: false }),
           supabase.from('custody_logs').select('*').order('timestamp', { ascending: true }),
+          supabase.from('order_messages').select('*').order('created_at', { ascending: true }),
         ]);
 
         const firstError =
@@ -99,6 +106,13 @@ export function useDawaSaathiStore() {
         setRoutes((routeRes.data ?? []) as RouteRecord[]);
         setOrders((ordRes.data ?? []) as OrderRecord[]);
         setCustodyLogs((logRes.data ?? []) as CustodyLogRow[]);
+        if (msgRes.error) {
+          setMessagesTableMissing(true);
+          setOrderMessages(SEED_ORDER_MESSAGES);
+        } else {
+          setMessagesTableMissing(false);
+          setOrderMessages((msgRes.data ?? []) as OrderMessageRecord[]);
+        }
         setIsFallbackMode(false);
         setDbMessage(null);
       } catch (err) {
@@ -121,6 +135,47 @@ export function useDawaSaathiStore() {
       active = false;
     };
   }, [fetchAll]);
+
+  // Supabase Free Tier Realtime subscription + gentle polling fallback for order_messages
+  useEffect(() => {
+    if (isFallbackMode || messagesTableMissing) return;
+
+    const channel = supabase
+      .channel('medirelay-order-messages')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'order_messages' },
+        (payload) => {
+          if (payload.eventType === 'INSERT') {
+            const row = payload.new as OrderMessageRecord;
+            setOrderMessages((prev) =>
+              prev.some((m) => m.id === row.id) ? prev : [...prev, row]
+            );
+          } else if (payload.eventType === 'UPDATE') {
+            const row = payload.new as OrderMessageRecord;
+            setOrderMessages((prev) =>
+              prev.map((m) => (m.id === row.id ? row : m))
+            );
+          }
+        }
+      )
+      .subscribe();
+
+    const pollInterval = setInterval(async () => {
+      const { data, error } = await supabase
+        .from('order_messages')
+        .select('*')
+        .order('created_at', { ascending: true });
+      if (!error && data) {
+        setOrderMessages(data as OrderMessageRecord[]);
+      }
+    }, 6000);
+
+    return () => {
+      clearInterval(pollInterval);
+      void supabase.removeChannel(channel);
+    };
+  }, [isFallbackMode, messagesTableMissing]);
 
   const appendCustodyLog = useCallback(
     async (params: {
@@ -251,11 +306,24 @@ export function useDawaSaathiStore() {
       const insLogs = await supabase.from('custody_logs').insert(seedLogs);
       if (insLogs.error) throw new Error(insLogs.error.message);
 
+      // Seed order_messages if table exists
+      const delMsgs = await supabase
+        .from('order_messages')
+        .delete()
+        .neq('id', '00000000-0000-0000-0000-000000000000');
+      if (!delMsgs.error) {
+        await supabase.from('order_messages').insert(SEED_ORDER_MESSAGES);
+        setMessagesTableMissing(false);
+      } else {
+        setMessagesTableMissing(true);
+      }
+
       setHouseholds(SEED_HOUSEHOLDS);
       setRoutes(SEED_ROUTES);
       setMedicines(SEED_MEDICINES);
       setOrders(SEED_ORDERS);
       setCustodyLogs(seedLogs);
+      setOrderMessages(SEED_ORDER_MESSAGES);
       setIsFallbackMode(false);
       setRecentPickupBanner(null);
       setDbMessage(null);
@@ -1249,15 +1317,77 @@ export function useDawaSaathiStore() {
     );
   }, [custodyLogs, isFallbackMode]);
 
+  const sendOrderMessage = useCallback(
+    async (params: {
+      orderId: string;
+      senderRole: 'patient' | 'carrier' | 'system';
+      senderLabel: string;
+      body: string;
+    }) => {
+      const trimmed = params.body.trim();
+      if (!trimmed) return;
+
+      const msg: OrderMessageRecord = {
+        id: crypto.randomUUID(),
+        order_id: params.orderId,
+        sender_role: params.senderRole,
+        sender_label: params.senderLabel,
+        body: trimmed,
+        is_read: false,
+        created_at: new Date().toISOString(),
+      };
+
+      setOrderMessages((prev) => [...prev, msg]);
+
+      if (!isFallbackMode && !messagesTableMissing) {
+        const { error } = await supabase.from('order_messages').insert(msg);
+        if (error) {
+          setMessagesTableMissing(true);
+        }
+      }
+    },
+    [isFallbackMode, messagesTableMissing]
+  );
+
+  const markOrderMessagesRead = useCallback(
+    async (orderId: string, readerRole: 'patient' | 'carrier') => {
+      const targetSenderRole = readerRole === 'patient' ? 'carrier' : 'patient';
+      const unreadIds = orderMessages
+        .filter(
+          (m) =>
+            m.order_id === orderId &&
+            !m.is_read &&
+            (m.sender_role === targetSenderRole || m.sender_role === 'system')
+        )
+        .map((m) => m.id);
+
+      if (unreadIds.length === 0) return;
+
+      setOrderMessages((prev) =>
+        prev.map((m) => (unreadIds.includes(m.id) ? { ...m, is_read: true } : m))
+      );
+
+      if (!isFallbackMode && !messagesTableMissing) {
+        await supabase
+          .from('order_messages')
+          .update({ is_read: true })
+          .in('id', unreadIds);
+      }
+    },
+    [isFallbackMode, messagesTableMissing, orderMessages]
+  );
+
   return {
     households,
     medicines,
     routes,
     orders,
     custodyLogs,
+    orderMessages,
     loading,
     resetting,
     isFallbackMode,
+    messagesTableMissing,
     dbMessage,
     recentPickupBanner,
     dismissPickupBanner: () => setRecentPickupBanner(null),
@@ -1283,5 +1413,7 @@ export function useDawaSaathiStore() {
     reportMissingItemHandover,
     reportDamagedSeal,
     simulateRecordTampering,
+    sendOrderMessage,
+    markOrderMessagesRead,
   };
 }

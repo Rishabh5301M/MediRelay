@@ -100,3 +100,13 @@ export interface CustodyLogRow {
   prev_hash: string;
   curr_hash: string;
 }
+
+export interface OrderMessageRecord {
+  id: string;
+  order_id: string;
+  sender_role: 'patient' | 'carrier' | 'system';
+  sender_label: string;
+  body: string;
+  is_read: boolean;
+  created_at: string;
+}

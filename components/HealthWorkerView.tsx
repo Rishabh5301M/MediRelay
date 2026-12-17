@@ -16,8 +16,11 @@ import { CameraCaptureModal } from './CameraCaptureModal';
 import type { TranslationPack } from '@/lib/translations';
 import type { HouseholdMedicineRecord, HouseholdRecord, OrderRecord } from '@/lib/types';
 
+export type HealthWorkerSection = 'all' | 'roster' | 'register' | 'demand';
+
 interface HealthWorkerViewProps {
   t: TranslationPack;
+  activeSection?: HealthWorkerSection;
   households: HouseholdRecord[];
   medicines: HouseholdMedicineRecord[];
   orders: OrderRecord[];
@@ -38,6 +41,7 @@ interface HealthWorkerViewProps {
 
 export function HealthWorkerView({
   t,
+  activeSection = 'all',
   households,
   medicines,
   orders,
@@ -207,7 +211,12 @@ export function HealthWorkerView({
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Assisted Care Roster */}
-        <section className="bento-card p-5 lg:col-span-7">
+        {(activeSection === 'all' || activeSection === 'roster') && (
+        <section
+          className={`bento-card p-5 ${
+            activeSection === 'roster' ? 'lg:col-span-12' : 'lg:col-span-7'
+          }`}
+        >
           <div className="mb-3 flex items-center gap-2">
             <UserCheck className="h-4 w-4 text-teal-700" />
             <h3 className="text-sm font-extrabold text-slate-900">
@@ -306,9 +315,18 @@ export function HealthWorkerView({
             })}
           </div>
         </section>
+        )}
 
         {/* Right Column: Dark Anonymized Regional Demand + Register Form */}
-        <div className="space-y-4 lg:col-span-5">
+        {(activeSection === 'all' ||
+          activeSection === 'demand' ||
+          activeSection === 'register') && (
+        <div
+          className={`space-y-4 ${
+            activeSection === 'all' ? 'lg:col-span-5' : 'lg:col-span-12'
+          }`}
+        >
+          {(activeSection === 'all' || activeSection === 'demand') && (
           <section className="bento-dark p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -352,7 +370,9 @@ export function HealthWorkerView({
               )}
             </div>
           </section>
+          )}
 
+          {(activeSection === 'all' || activeSection === 'register') && (
           <section className="bento-card p-5">
             <div className="mb-3 flex items-center gap-2">
               <UserPlus className="h-4 w-4 text-teal-700" />
@@ -431,7 +451,9 @@ export function HealthWorkerView({
               </button>
             </form>
           </section>
+          )}
         </div>
+        )}
       </div>
 
       <CameraCaptureModal

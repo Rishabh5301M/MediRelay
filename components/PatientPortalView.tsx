@@ -24,22 +24,30 @@ import {
 } from 'lucide-react';
 import { verifyCustodyChain } from '@/lib/custodyHash';
 import { CameraCaptureModal } from './CameraCaptureModal';
+import { MaskedCallModal } from './MaskedCallModal';
+import { OrderChatModal } from './OrderChatModal';
 import { speakText, type TranslationPack } from '@/lib/translations';
 import type {
   CustodyLogRow,
   HouseholdMedicineRecord,
   HouseholdRecord,
+  OrderMessageRecord,
   OrderRecord,
   RouteRecord,
 } from '@/lib/types';
 
+export type PatientSection = 'medicines' | 'deliveries' | 'messages' | 'history';
+
 interface PatientPortalViewProps {
   t: TranslationPack;
+  activeSection?: PatientSection;
+  onSectionChange?: (sec: PatientSection) => void;
   resident: HouseholdRecord;
   medicines: HouseholdMedicineRecord[];
   orders: OrderRecord[];
   routes: RouteRecord[];
   custodyLogs: CustodyLogRow[];
+  orderMessages: OrderMessageRecord[];
   onRequestRefill: (
     householdId: string,
     medicineName: string,
@@ -56,24 +64,42 @@ interface PatientPortalViewProps {
   ) => Promise<void>;
   onReportDamaged: (orderId: string) => Promise<void>;
   onRateCarrier: (orderId: string, stars: number) => Promise<void>;
+  onSendMessage: (params: {
+    orderId: string;
+    senderRole: 'patient' | 'carrier' | 'system';
+    senderLabel: string;
+    body: string;
+  }) => Promise<void>;
+  onMarkMessagesRead: (orderId: string, readerRole: 'patient' | 'carrier') => Promise<void>;
   onOpenEmergency: () => void;
 }
 
 export function PatientPortalView({
   t,
+  activeSection,
+  onSectionChange,
   resident,
   medicines,
   orders,
   routes,
   custodyLogs,
+  orderMessages,
   onRequestRefill,
   onLinkTelehealth,
   onReportMissingItem,
   onReportDamaged,
   onRateCarrier,
+  onSendMessage,
+  onMarkMessagesRead,
   onOpenEmergency,
 }: PatientPortalViewProps) {
-  const [subTab, setSubTab] = useState<'medicines' | 'deliveries'>('medicines');
+  const [localSubTab, setLocalSubTab] = useState<PatientSection>('medicines');
+  const currentTab = activeSection ?? localSubTab;
+  const setTab = (next: PatientSection) => {
+    setLocalSubTab(next);
+    onSectionChange?.(next);
+  };
+
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const [ivrLog, setIvrLog] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -83,13 +109,23 @@ export function PatientPortalView({
   const [rxCameraOpen, setRxCameraOpen] = useState(false);
   const [rxPhotoUrl, setRxPhotoUrl] = useState<string | null>(null);
 
-  // Receiver notifications & partial missing item flow
-  const [pingMessageByOrder, setPingMessageByOrder] = useState<Record<string, string>>({});
+  // Live messaging, masked call & partial missing item flow
+  const [chatOrderId, setChatOrderId] = useState<string | null>(null);
+  const [callOrderId, setCallOrderId] = useState<string | null>(null);
   const [issueOpenByOrder, setIssueOpenByOrder] = useState<Record<string, boolean>>({});
   const [issueNoteByOrder, setIssueNoteByOrder] = useState<Record<string, string>>({});
   const [issuePhotoByOrder, setIssuePhotoByOrder] = useState<Record<string, string>>({});
   const [issueCameraOrderId, setIssueCameraOrderId] = useState<string | null>(null);
   const [handoverFeedback, setHandoverFeedback] = useState<string | null>(null);
+
+  const chatOrder = useMemo(
+    () => orders.find((o) => o.id === chatOrderId) ?? null,
+    [chatOrderId, orders]
+  );
+  const callOrder = useMemo(
+    () => orders.find((o) => o.id === callOrderId) ?? null,
+    [callOrderId, orders]
+  );
 
   useEffect(() => {
     let active = true;
@@ -297,38 +333,65 @@ export function PatientPortalView({
         </div>
 
         {/* Sub-Tabs */}
-        <div className="mt-4 grid grid-cols-2 gap-2 rounded-full bg-slate-100 p-1">
+        <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1 sm:grid-cols-4">
           <button
             type="button"
-            onClick={() => setSubTab('medicines')}
-            className={`rounded-full px-3 py-2 text-xs font-bold transition ${
-              subTab === 'medicines'
+            onClick={() => setTab('medicines')}
+            className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
+              currentTab === 'medicines'
                 ? 'bg-slate-900 text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            {t.patient.tabMedicines}
+            My Medicines
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('deliveries')}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition ${
-              subTab === 'deliveries'
+            onClick={() => setTab('deliveries')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+              currentTab === 'deliveries'
                 ? 'bg-slate-900 text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <span>{t.patient.tabDeliveries}</span>
+            <span>Incoming Deliveries</span>
             {incomingOrders.length > 0 && (
               <span className="rounded-full bg-[#c8f547] px-2 py-0.5 text-[10px] font-extrabold text-slate-950">
                 {incomingOrders.length}
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setTab('messages')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+              currentTab === 'messages'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <span>Messages</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('history')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+              currentTab === 'history'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <span>Order History</span>
+            {pastOrders.length > 0 && (
+              <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-extrabold text-slate-800">
+                {pastOrders.length}
+              </span>
+            )}
+          </button>
         </div>
       </section>
 
-      {subTab === 'medicines' ? (
+      {currentTab === 'medicines' && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Left Column: Rx Photo + Telehealth + Medicines Bento Stack */}
           <div className="space-y-4 lg:col-span-7">
@@ -565,8 +628,10 @@ export function PatientPortalView({
             </section>
           </div>
         </div>
-      ) : (
-        /* Tab B: Incoming Deliveries (Live ETA + Sealed Bag Photo + Receiver's 4-Digit OTP + Issue Reporting) */
+      )}
+
+      {(currentTab === 'deliveries' || currentTab === 'history') && (
+        /* Tab B: Incoming Deliveries & Order History */
         <section className="space-y-3">
           {handoverFeedback && (
             <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs font-bold text-amber-950">
@@ -574,7 +639,8 @@ export function PatientPortalView({
             </div>
           )}
 
-          {incomingOrders.length === 0 ? (
+          {currentTab === 'deliveries' &&
+            (incomingOrders.length === 0 ? (
             <div className="bento-card p-8 text-center text-xs text-slate-500">
               No incoming packages in transit right now.
             </div>
@@ -673,22 +739,32 @@ export function PatientPortalView({
                     </div>
                   </div>
 
-                  {/* Ping Carrier + Issue Reporting */}
-                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {/* Ping Carrier + Masked Call + Issue Reporting */}
+                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
                     <button
                       type="button"
-                      onClick={() =>
-                        setPingMessageByOrder((prev) => ({
-                          ...prev,
-                          [ord.id]: `Ping sent to ${
-                            assignedRoute?.carrier_name ?? 'Carrier'
-                          } for ${ord.package_code}.`,
-                        }))
-                      }
+                      onClick={async () => {
+                        await onSendMessage({
+                          orderId: ord.id,
+                          senderRole: 'patient',
+                          senderLabel: `${resident.head_name} (${ord.zone})`,
+                          body: `Ping for ${ord.package_code}: Checking delivery arrival status.`,
+                        });
+                        setChatOrderId(ord.id);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-full bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5 text-[#c8f547]" />
+                      <span>Contact / Ping Carrier</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setCallOrderId(ord.id)}
                       className="inline-flex items-center justify-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
                     >
-                      <MessageSquare className="h-3.5 w-3.5 text-teal-700" />
-                      <span>Contact / Ping Carrier</span>
+                      <PhoneCall className="h-3.5 w-3.5 text-teal-700" />
+                      <span>Masked Call Relay</span>
                     </button>
 
                     <button
@@ -725,12 +801,6 @@ export function PatientPortalView({
                       <span>Damaged Seal (Refund)</span>
                     </button>
                   </div>
-
-                  {pingMessageByOrder[ord.id] && (
-                    <p className="mt-2 rounded-xl bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-900">
-                      {pingMessageByOrder[ord.id]}
-                    </p>
-                  )}
 
                   {issueOpen && (
                     <div className="mt-3 space-y-2.5 rounded-2xl border border-amber-300 bg-amber-50/70 p-3.5">
@@ -797,8 +867,7 @@ export function PatientPortalView({
                   )}
                 </div>
               );
-            })
-          )}
+            })))}
 
           {pastOrders.length > 0 && (
             <div className="bento-card p-4">
@@ -896,6 +965,64 @@ export function PatientPortalView({
         </section>
       )}
 
+      {currentTab === 'messages' && (
+        <section className="bento-card p-5">
+          <div className="mb-3 flex items-center gap-2">
+            <MessageSquare className="h-4 w-4 text-teal-700" />
+            <h3 className="text-sm font-extrabold text-slate-900">
+              Live Order Messages
+            </h3>
+          </div>
+          {myOrders.length === 0 ? (
+            <p className="text-xs text-slate-500">No orders available for messaging yet.</p>
+          ) : (
+            <div className="space-y-2">
+              {myOrders.map((ord) => {
+                const thread = orderMessages.filter((m) => m.order_id === ord.id);
+                const unread = thread.filter(
+                  (m) => !m.is_read && m.sender_role === 'carrier'
+                ).length;
+                const carrier = ord.assigned_route_id
+                  ? routeById.get(ord.assigned_route_id)?.carrier_name
+                  : 'Assigned Carrier';
+
+                return (
+                  <div
+                    key={ord.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs"
+                  >
+                    <div>
+                      <div className="font-mono font-extrabold text-slate-900">
+                        {ord.package_code} • {ord.medicine_name}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {carrier} •{' '}
+                        {thread.length > 0
+                          ? `Latest: "${thread[thread.length - 1].body}"`
+                          : 'No messages yet'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setChatOrderId(ord.id)}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5 text-[#c8f547]" />
+                      <span>Open Chat</span>
+                      {unread > 0 && (
+                        <span className="rounded-full bg-[#c8f547] px-2 py-0.5 text-[10px] font-extrabold text-slate-950">
+                          {unread} New
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       <CameraCaptureModal
         isOpen={rxCameraOpen}
         title="Snap / Upload Prescription (Rx)"
@@ -914,6 +1041,52 @@ export function PatientPortalView({
               [issueCameraOrderId]: dataUrl,
             }));
           }
+        }}
+      />
+
+      <OrderChatModal
+        isOpen={chatOrder !== null}
+        order={chatOrder}
+        viewerRole="patient"
+        viewerLabel={`${resident.head_name} (${resident.zone})`}
+        messages={orderMessages}
+        onClose={() => setChatOrderId(null)}
+        onSend={async (body) => {
+          if (!chatOrder) return;
+          await onSendMessage({
+            orderId: chatOrder.id,
+            senderRole: 'patient',
+            senderLabel: `${resident.head_name} (${resident.zone})`,
+            body,
+          });
+        }}
+        onMarkRead={async () => {
+          if (!chatOrder) return;
+          await onMarkMessagesRead(chatOrder.id, 'patient');
+        }}
+      />
+
+      <MaskedCallModal
+        key={callOrder?.id ?? 'closed'}
+        isOpen={callOrder !== null}
+        order={callOrder}
+        recipientLabel={
+          callOrder?.assigned_route_id
+            ? routeById.get(callOrder.assigned_route_id)?.carrier_name ?? 'Assigned Carrier'
+            : 'Assigned Carrier'
+        }
+        onClose={() => setCallOrderId(null)}
+        onSendQuickMessageInstead={async () => {
+          if (!callOrder) return;
+          const targetId = callOrder.id;
+          setCallOrderId(null);
+          await onSendMessage({
+            orderId: targetId,
+            senderRole: 'system',
+            senderLabel: 'MediRelay Relay',
+            body: `Resident (${callOrder.zone}) switched from masked call to live order chat.`,
+          });
+          setChatOrderId(targetId);
         }}
       />
     </div>
