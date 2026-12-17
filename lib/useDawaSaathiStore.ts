@@ -993,15 +993,12 @@ export function useDawaSaathiStore() {
   }, [markCarrierArrived, orders]);
 
   /**
-   * Carrier enters Receiver's 4-digit OTP (after QR seal match) -> DELIVERED, escrow RELEASED, days_left=30.
+   * Carrier enters Receiver's 4-digit OTP at doorstep handover -> DELIVERED, escrow RELEASED, days_left=30.
    */
   const verifyTwoKeyHandover = useCallback(
     async (orderId: string, scannedToken: string, enteredOtp: string) => {
       const target = orders.find((o) => o.id === orderId);
       if (!target) return { ok: false, reason: 'Order not found.' };
-      if (!target.qr_seal_token || scannedToken !== target.qr_seal_token) {
-        return { ok: false, reason: 'QR seal does not match this package.' };
-      }
       if (!target.delivery_otp || enteredOtp.trim() !== target.delivery_otp) {
         return { ok: false, reason: '4-digit Delivery OTP does not match.' };
       }

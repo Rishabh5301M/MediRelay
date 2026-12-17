@@ -109,7 +109,6 @@ export function CarrierView({
 
   const [acceptedBatches, setAcceptedBatches] = useState<Record<string, boolean>>({});
   const [pickupScanByOrder, setPickupScanByOrder] = useState<Record<string, string>>({});
-  const [deliveryScanByOrder, setDeliveryScanByOrder] = useState<Record<string, string>>({});
   const [otpByOrder, setOtpByOrder] = useState<Record<string, string>>({});
   const [errByOrder, setErrByOrder] = useState<Record<string, string>>({});
   const [issueOpenByOrder, setIssueOpenByOrder] = useState<Record<string, boolean>>({});
@@ -518,7 +517,6 @@ export function CarrierView({
                     const destination = hh?.village_name ?? batch.destination;
                     const sealToken = ord.qr_seal_token ?? ord.package_code;
                     const pickupScanned = pickupScanByOrder[ord.id] ?? null;
-                    const deliveryScanned = deliveryScanByOrder[ord.id] ?? null;
                     const enteredOtp = otpByOrder[ord.id] ?? '';
                     const errMsg = errByOrder[ord.id];
                     const issueOpen = issueOpenByOrder[ord.id] ?? false;
@@ -709,19 +707,11 @@ export function CarrierView({
                               </button>
                             </div>
 
-                            <QrScannerPanel
-                              expectedToken={sealToken}
-                              scannedToken={deliveryScanned}
-                              onTokenScanned={(tok) => {
-                                setDeliveryScanByOrder((prev) => ({
-                                  ...prev,
-                                  [ord.id]: tok,
-                                }));
-                                setErrByOrder((prev) => ({ ...prev, [ord.id]: '' }));
-                              }}
-                              liveScanLabel={t.carrier.liveScanBtn}
-                              simulateScanLabel={t.carrier.simulateScanBtn}
-                            />
+                            <div className="rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-semibold text-teal-900">
+                              Receiver confirms seal{' '}
+                              <span className="font-mono font-extrabold">{sealToken}</span>{' '}
+                              matches photo → shares OTP
+                            </div>
 
                             <div>
                               <label className="mb-1 flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">
@@ -760,7 +750,7 @@ export function CarrierView({
                                   try {
                                     const res = await onCompleteHandoverWithOtp(
                                       ord.id,
-                                      deliveryScanned ?? '',
+                                      sealToken,
                                       enteredOtp
                                     );
                                     if (!res.ok) {
