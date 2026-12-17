@@ -2,30 +2,34 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   AlertTriangle,
+  Bell,
   Camera,
-  CheckCircle2,
+  Clock,
   FileCheck2,
   KeyRound,
   Lock,
   MapPin,
+  MessageSquare,
   Package,
   PhoneCall,
   Pill,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
-  Unlock,
   Volume2,
+  XCircle,
 } from 'lucide-react';
 import { verifyCustodyChain } from '@/lib/custodyHash';
-import { QrScannerPanel } from './QrScannerPanel';
+import { CameraCaptureModal } from './CameraCaptureModal';
 import { speakText, type TranslationPack } from '@/lib/translations';
 import type {
   CustodyLogRow,
   HouseholdMedicineRecord,
   HouseholdRecord,
   OrderRecord,
+  RouteRecord,
 } from '@/lib/types';
 
 interface PatientPortalViewProps {
@@ -33,19 +37,22 @@ interface PatientPortalViewProps {
   resident: HouseholdRecord;
   medicines: HouseholdMedicineRecord[];
   orders: OrderRecord[];
+  routes: RouteRecord[];
   custodyLogs: CustodyLogRow[];
   onRequestRefill: (
     householdId: string,
-    medicineName: string
+    medicineName: string,
+    rxPhotoUrl?: string | null
   ) => Promise<{ created: boolean; order: OrderRecord }>;
   onLinkTelehealth: (
-    householdId: string
+    householdId: string,
+    rxPhotoUrl?: string | null
   ) => Promise<{ created: boolean; order: OrderRecord }>;
-  onVerifyHandover: (
+  onReportMissingItem: (
     orderId: string,
-    scannedToken: string,
-    enteredOtp: string
-  ) => Promise<{ ok: boolean; reason?: string }>;
+    issuePhotoUrl: string | null,
+    issueNote: string
+  ) => Promise<void>;
   onReportDamaged: (orderId: string) => Promise<void>;
   onOpenEmergency: () => void;
 }
@@ -55,10 +62,11 @@ export function PatientPortalView({
   resident,
   medicines,
   orders,
+  routes,
   custodyLogs,
   onRequestRefill,
   onLinkTelehealth,
-  onVerifyHandover,
+  onReportMissingItem,
   onReportDamaged,
   onOpenEmergency,
 }: PatientPortalViewProps) {
@@ -66,12 +74,19 @@ export function PatientPortalView({
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const [ivrLog, setIvrLog] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-
-  const [scannedByOrder, setScannedByOrder] = useState<Record<string, string>>({});
-  const [otpByOrder, setOtpByOrder] = useState<Record<string, string>>({});
-  const [errorByOrder, setErrorByOrder] = useState<Record<string, string>>({});
-  const [handoverSuccess, setHandoverSuccess] = useState<string | null>(null);
   const [chainValid, setChainValid] = useState<boolean>(true);
+
+  // Optional Rx photo upload state
+  const [rxCameraOpen, setRxCameraOpen] = useState(false);
+  const [rxPhotoUrl, setRxPhotoUrl] = useState<string | null>(null);
+
+  // Receiver notifications & partial missing item flow
+  const [pingMessageByOrder, setPingMessageByOrder] = useState<Record<string, string>>({});
+  const [issueOpenByOrder, setIssueOpenByOrder] = useState<Record<string, boolean>>({});
+  const [issueNoteByOrder, setIssueNoteByOrder] = useState<Record<string, string>>({});
+  const [issuePhotoByOrder, setIssuePhotoByOrder] = useState<Record<string, string>>({});
+  const [issueCameraOrderId, setIssueCameraOrderId] = useState<string | null>(null);
+  const [handoverFeedback, setHandoverFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -83,6 +98,11 @@ export function PatientPortalView({
     };
   }, [custodyLogs]);
 
+  const routeById = useMemo(
+    () => new Map(routes.map((r) => [r.id, r])),
+    [routes]
+  );
+
   const myMeds = useMemo(
     () => medicines.filter((m) => m.household_id === resident.id),
     [medicines, resident.id]
@@ -93,12 +113,18 @@ export function PatientPortalView({
     [orders, resident.id]
   );
 
+  const cancelledOrders = useMemo(
+    () => myOrders.filter((o) => o.status === 'CANCELLED'),
+    [myOrders]
+  );
+
   const incomingOrders = useMemo(
     () =>
       myOrders.filter(
         (o) =>
           o.status === 'ASSIGNED' ||
           o.status === 'PICKED_UP' ||
+          o.status === 'ARRIVED' ||
           o.status === 'FALLBACK_COURIER'
       ),
     [myOrders]
@@ -107,15 +133,24 @@ export function PatientPortalView({
   const pastOrders = useMemo(
     () =>
       myOrders.filter(
-        (o) => o.status === 'DELIVERED' || o.status === 'DAMAGED_REFUNDED'
+        (o) =>
+          o.status === 'DELIVERED' ||
+          o.status === 'DELIVERED_WITH_ISSUE' ||
+          o.status === 'DAMAGED_REFUNDED' ||
+          o.status === 'CANCELLED'
       ),
     [myOrders]
   );
 
+  const lowestDays = useMemo(() => {
+    if (myMeds.length === 0) return 30;
+    return Math.min(...myMeds.map((m) => m.days_left));
+  }, [myMeds]);
+
   const handleLinkTelehealth = async () => {
     setBusyId('telehealth');
     try {
-      const res = await onLinkTelehealth(resident.id);
+      const res = await onLinkTelehealth(resident.id, rxPhotoUrl);
       const msg = res.created
         ? `Telehealth e-Rx linked: ${res.order.medicine_name} (${res.order.package_code})`
         : `Active refill already queued for ${res.order.medicine_name} (${res.order.package_code})`;
@@ -130,7 +165,7 @@ export function PatientPortalView({
     if (key === '1') {
       const lowestMed = [...myMeds].sort((a, b) => a.days_left - b.days_left)[0];
       const medName = lowestMed?.medicine_name ?? 'Amlodipine 5mg';
-      const res = await onRequestRefill(resident.id, medName);
+      const res = await onRequestRefill(resident.id, medName, rxPhotoUrl);
       const voice = t.patient.ivrVoiceRefill(medName);
       setIvrLog(`Key 1 → ${voice} (${res.order.package_code})`);
       speakText(voice, t.speechLang);
@@ -153,26 +188,51 @@ export function PatientPortalView({
 
   return (
     <div className="space-y-4">
-      {/* Resident Identity + Simple Chain Badge (Never raw hashes or JSON) */}
-      <section className="rounded-2xl border border-teal-200 bg-white p-4 shadow-xs">
-        <div className="flex flex-wrap items-start justify-between gap-2">
+      {/* Cancelled / Rejected Rx Alerts */}
+      {cancelledOrders.length > 0 && (
+        <section className="space-y-2">
+          {cancelledOrders.map((ord) => (
+            <div
+              key={ord.id}
+              className="flex items-start gap-2.5 rounded-2xl border border-rose-300 bg-rose-50 p-3.5 text-xs text-rose-950 shadow-xs"
+            >
+              <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <div>
+                <div className="font-extrabold">
+                  Order {ord.package_code} ({ord.medicine_name}) Rejected by Pharmacy
+                </div>
+                <div className="mt-0.5 text-rose-800">
+                  Reason: <strong>{ord.rejection_reason ?? 'Invalid Prescription'}</strong> •
+                  Escrow refunded. Please upload a valid Rx and request again.
+                </div>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* Health Overview Header + Bento KPI Row */}
+      <section className="bento-card p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-bold text-slate-900">{resident.head_name}</h2>
-            <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
+            <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">
+              Patient Health Overview
+            </h2>
+            <p className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-slate-500">
               <MapPin className="h-3.5 w-3.5 text-teal-700" />
-              {resident.village_name} ({resident.zone}) • {resident.phone}
+              {resident.head_name} • {resident.village_name} ({resident.zone}) • {resident.phone}
             </p>
           </div>
 
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold ${
               chainValid
-                ? 'bg-emerald-100 text-emerald-900'
+                ? 'bg-[#c8f547] text-slate-950'
                 : 'bg-rose-100 text-rose-900'
             }`}
           >
             {chainValid ? (
-              <ShieldCheck className="h-4 w-4 text-emerald-700" />
+              <ShieldCheck className="h-4 w-4 text-slate-950" />
             ) : (
               <ShieldAlert className="h-4 w-4 text-rose-700" />
             )}
@@ -180,14 +240,67 @@ export function PatientPortalView({
           </span>
         </div>
 
-        {/* Sub-Tabs: Tab A (Medicines) | Tab B (Incoming Deliveries) */}
-        <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
+        {/* Bento Metric Strip */}
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-2xl bg-[#f5f3ff] p-3.5 ring-1 ring-violet-100">
+            <div className="text-[11px] font-bold text-violet-900/70">Active Prescriptions</div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-2xl font-black text-slate-900">{myMeds.length}</span>
+              <span className="rounded-full bg-violet-200 px-2 py-0.5 text-[10px] font-bold text-violet-900">
+                30-day cycle
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-[#ecfdf5] p-3.5 ring-1 ring-emerald-100">
+            <div className="text-[11px] font-bold text-emerald-900/70">Lowest Supply</div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-2xl font-black text-slate-900">{lowestDays}d</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  lowestDays <= 3
+                    ? 'bg-rose-200 text-rose-900'
+                    : 'bg-emerald-200 text-emerald-900'
+                }`}
+              >
+                {lowestDays <= 3 ? 'Refill Due' : 'On Track'}
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-slate-50 p-3.5 ring-1 ring-slate-200/80">
+            <div className="text-[11px] font-bold text-slate-500">Incoming Packages</div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-2xl font-black text-slate-900">
+                {incomingOrders.length}
+              </span>
+              <span className="rounded-full bg-[#c8f547] px-2 py-0.5 text-[10px] font-bold text-slate-950">
+                Escrow Held
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-slate-50 p-3.5 ring-1 ring-slate-200/80">
+            <div className="text-[11px] font-bold text-slate-500">History</div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-2xl font-black text-slate-900">
+                {pastOrders.length}
+              </span>
+              <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                Orders
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Sub-Tabs */}
+        <div className="mt-4 grid grid-cols-2 gap-2 rounded-full bg-slate-100 p-1">
           <button
             type="button"
             onClick={() => setSubTab('medicines')}
-            className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
+            className={`rounded-full px-3 py-2 text-xs font-bold transition ${
               subTab === 'medicines'
-                ? 'bg-white text-teal-900 shadow-xs'
+                ? 'bg-slate-900 text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -196,15 +309,15 @@ export function PatientPortalView({
           <button
             type="button"
             onClick={() => setSubTab('deliveries')}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition ${
               subTab === 'deliveries'
-                ? 'bg-white text-teal-900 shadow-xs'
+                ? 'bg-slate-900 text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             <span>{t.patient.tabDeliveries}</span>
             {incomingOrders.length > 0 && (
-              <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950">
+              <span className="rounded-full bg-[#c8f547] px-2 py-0.5 text-[10px] font-extrabold text-slate-950">
                 {incomingOrders.length}
               </span>
             )}
@@ -213,238 +326,310 @@ export function PatientPortalView({
       </section>
 
       {subTab === 'medicines' ? (
-        <>
-          {/* Telehealth e-Rx Link */}
-          <section className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3.5 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs text-indigo-950">
-                <div className="font-bold">Need an updated doctor prescription?</div>
-                <div className="text-indigo-800">
-                  Import a verified clinic or video-visit Rx directly into Metro Central Pharmacy.
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={busyId === 'telehealth'}
-                onClick={() => void handleLinkTelehealth()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-700 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-indigo-800 disabled:opacity-50"
-              >
-                <FileCheck2 className="h-4 w-4" />
-                <span>{t.patient.linkTelehealth}</span>
-              </button>
-            </div>
-            {alertMessage && (
-              <p className="mt-2.5 rounded-lg bg-white px-3 py-2 text-xs font-semibold text-indigo-900 ring-1 ring-indigo-200">
-                {alertMessage}
-              </p>
-            )}
-          </section>
-
-          {/* Chronic Medicines List */}
-          <section className="space-y-2.5">
-            {myMeds.map((med) => {
-              const pct = Math.max(
-                0,
-                Math.min(100, Math.round((med.days_left / med.total_days) * 100))
-              );
-              const isLow = med.days_left / med.total_days <= 0.1;
-              const activeOrder = myOrders.find(
-                (o) =>
-                  o.medicine_name === med.medicine_name &&
-                  o.status !== 'DELIVERED' &&
-                  o.status !== 'DAMAGED_REFUNDED'
-              );
-
-              return (
-                <div
-                  key={med.id}
-                  className={`rounded-2xl border p-4 shadow-xs ${
-                    isLow ? 'border-rose-300 bg-rose-50/70' : 'border-slate-200 bg-white'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <Pill className={`h-4 w-4 ${isLow ? 'text-rose-600' : 'text-teal-700'}`} />
-                        <h3 className="text-sm font-bold text-slate-900">
-                          {med.medicine_name}
-                        </h3>
-                      </div>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {med.condition} • Rx: <span className="font-mono">{med.prescription_id}</span>
-                      </p>
-                    </div>
-
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                        isLow ? 'bg-rose-600 text-white' : 'bg-emerald-100 text-emerald-800'
-                      }`}
-                    >
-                      {med.days_left}/{med.total_days} {t.patient.daysLeft} ({pct}%)
-                    </span>
-                  </div>
-
-                  <div className="mt-3 h-3 w-full overflow-hidden rounded-full bg-slate-200">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        isLow ? 'bg-rose-600' : pct <= 25 ? 'bg-amber-500' : 'bg-teal-600'
-                      }`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                    {activeOrder ? (
-                      <span className="rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">
-                        {activeOrder.package_code} • {t.statuses[activeOrder.status]}
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={busyId === med.id}
-                        onClick={async () => {
-                          setBusyId(med.id);
-                          try {
-                            const res = await onRequestRefill(resident.id, med.medicine_name);
-                            setAlertMessage(
-                              `Refill requested for ${med.medicine_name} (${res.order.package_code}).`
-                            );
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-teal-800 disabled:opacity-50"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        <span>{t.patient.requestRefill}</span>
-                      </button>
-                    )}
-
-                    <span className="text-[11px] font-medium text-slate-500">
-                      Auto-Refill ≤ 10% Enabled
-                    </span>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Left Column: Rx Photo + Telehealth + Medicines Bento Stack */}
+          <div className="space-y-4 lg:col-span-7">
+            {/* Snap / Upload Rx + Link Telehealth */}
+            <section className="bento-card border-indigo-200/80 bg-gradient-to-r from-indigo-50/90 via-white to-violet-50/70 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-indigo-950">
+                  <div className="font-extrabold">Prescription (Rx) &amp; Telehealth</div>
+                  <div className="text-indigo-800">
+                    Snap your paper Rx for pharmacy verification or import Telehealth e-Rx.
                   </div>
                 </div>
-              );
-            })}
-          </section>
-
-          {/* Feature-Phone IVR Simulator */}
-          <section className="rounded-2xl border border-slate-200 bg-slate-900 p-4 text-white shadow-sm">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-2">
-                  <PhoneCall className="h-4 w-4 text-emerald-400" />
-                  <h3 className="text-sm font-bold">{t.patient.ivrTitle}</h3>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-300">{t.patient.ivrSubtitle}</p>
-              </div>
-              <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
-                1-800-MEDI-911
-              </span>
-            </div>
-
-            <div className="mt-3 space-y-1 rounded-xl bg-slate-800/80 p-3 text-xs">
-              <div className="font-semibold text-emerald-300">{t.patient.ivrPress1}</div>
-              <div className="font-semibold text-sky-300">{t.patient.ivrPress2}</div>
-              <div className="font-semibold text-rose-300">{t.patient.ivrPress9}</div>
-            </div>
-
-            <div className="mx-auto mt-3 grid max-w-xs grid-cols-3 gap-2">
-              {['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((digit) => {
-                const isAction = digit === '1' || digit === '2' || digit === '9';
-                return (
+                <div className="flex flex-wrap gap-1.5">
                   <button
-                    key={digit}
                     type="button"
-                    onClick={() => void handleIvrKey(digit)}
-                    className={`flex h-11 flex-col items-center justify-center rounded-xl font-bold transition active:scale-95 ${
-                      digit === '1'
-                        ? 'bg-emerald-600 text-white hover:bg-emerald-500'
-                        : digit === '2'
-                        ? 'bg-sky-600 text-white hover:bg-sky-500'
-                        : digit === '9'
-                        ? 'bg-rose-600 text-white hover:bg-rose-500'
-                        : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    onClick={() => setRxCameraOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-teal-300 bg-white px-3.5 py-2 text-xs font-bold text-teal-900 shadow-2xs transition hover:bg-teal-50"
+                  >
+                    <Camera className="h-3.5 w-3.5 text-teal-700" />
+                    <span>{rxPhotoUrl ? 'Retake Rx Photo' : 'Snap / Upload Rx'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyId === 'telehealth'}
+                    onClick={() => void handleLinkTelehealth()}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-indigo-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-800 disabled:opacity-50"
+                  >
+                    <FileCheck2 className="h-4 w-4" />
+                    <span>{t.patient.linkTelehealth}</span>
+                  </button>
+                </div>
+              </div>
+
+              {rxPhotoUrl && (
+                <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-white p-2.5">
+                  <div className="flex items-center gap-2.5">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={rxPhotoUrl}
+                      alt="Uploaded prescription preview"
+                      className="h-12 w-16 rounded-lg border border-slate-200 object-cover"
+                    />
+                    <span className="text-xs font-bold text-emerald-800">
+                      Rx photo attached — will be sent with your next refill request.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRxPhotoUrl(null)}
+                    className="rounded-full px-2 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+
+              {alertMessage && (
+                <p className="mt-2.5 rounded-2xl bg-white px-3.5 py-2 text-xs font-semibold text-indigo-900 ring-1 ring-indigo-200">
+                  {alertMessage}
+                </p>
+              )}
+            </section>
+
+            <section className="space-y-3">
+              {myMeds.map((med) => {
+                const pct = Math.max(
+                  0,
+                  Math.min(100, Math.round((med.days_left / med.total_days) * 100))
+                );
+                const isLow = med.days_left / med.total_days <= 0.1;
+                const activeOrder = myOrders.find(
+                  (o) =>
+                    o.medicine_name === med.medicine_name &&
+                    o.status !== 'DELIVERED' &&
+                    o.status !== 'DELIVERED_WITH_ISSUE' &&
+                    o.status !== 'DAMAGED_REFUNDED' &&
+                    o.status !== 'CANCELLED'
+                );
+
+                return (
+                  <div
+                    key={med.id}
+                    className={`bento-card p-4 ${
+                      isLow ? 'border-rose-300 bg-rose-50/40' : ''
                     }`}
                   >
-                    <span className="text-sm">{digit}</span>
-                    {isAction && (
-                      <span className="text-[9px] font-medium uppercase tracking-wide opacity-90">
-                        {digit === '1' ? 'Refill' : digit === '2' ? 'Status' : '911'}
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`flex h-8 w-8 items-center justify-center rounded-xl ${
+                            isLow
+                              ? 'bg-rose-100 text-rose-700'
+                              : 'bg-violet-100 text-violet-700'
+                          }`}
+                        >
+                          <Pill className="h-4 w-4" />
+                        </span>
+                        <div>
+                          <h3 className="text-sm font-extrabold text-slate-900">
+                            {med.medicine_name}
+                          </h3>
+                          <p className="text-[11px] font-medium text-slate-500">
+                            {med.condition} • Rx:{' '}
+                            <span className="font-mono">{med.prescription_id}</span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-extrabold ${
+                          isLow
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-[#c8f547] text-slate-950'
+                        }`}
+                      >
+                        {med.days_left}/{med.total_days} {t.patient.daysLeft} ({pct}%)
                       </span>
-                    )}
-                  </button>
+                    </div>
+
+                    <div className="mt-3.5 h-3 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isLow
+                            ? 'bg-rose-600'
+                            : pct <= 25
+                            ? 'bg-amber-500'
+                            : 'bg-violet-400'
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                      {activeOrder ? (
+                        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
+                          {activeOrder.package_code} • {t.statuses[activeOrder.status]}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busyId === med.id}
+                          onClick={async () => {
+                            setBusyId(med.id);
+                            try {
+                              const res = await onRequestRefill(
+                                resident.id,
+                                med.medicine_name,
+                                rxPhotoUrl
+                              );
+                              setAlertMessage(
+                                `Refill requested for ${med.medicine_name} (${res.order.package_code}).`
+                              );
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>{t.patient.requestRefill}</span>
+                        </button>
+                      )}
+
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        Auto-Refill ≤ 10% Enabled
+                      </span>
+                    </div>
+                  </div>
                 );
               })}
-            </div>
+            </section>
+          </div>
 
-            {ivrLog && (
-              <div className="mt-3 flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/60 p-2.5 text-xs text-emerald-200">
-                <Volume2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-                <span>{ivrLog}</span>
+          {/* Right Column: Dark Obsidian Bento Card for IVR Simulator */}
+          <div className="lg:col-span-5">
+            <section className="bento-dark p-5">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <PhoneCall className="h-4 w-4 text-[#c8f547]" />
+                    <h3 className="text-sm font-extrabold">{t.patient.ivrTitle}</h3>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-400">{t.patient.ivrSubtitle}</p>
+                </div>
+                <span className="rounded-full bg-white/10 px-2.5 py-1 font-mono text-[11px] font-bold text-[#c8f547]">
+                  1-800-MEDI-911
+                </span>
               </div>
-            )}
-          </section>
-        </>
+
+              <div className="mt-3 space-y-1.5 rounded-2xl bg-white/5 p-3 text-xs">
+                <div className="font-semibold text-[#c8f547]">{t.patient.ivrPress1}</div>
+                <div className="font-semibold text-violet-300">{t.patient.ivrPress2}</div>
+                <div className="font-semibold text-rose-300">{t.patient.ivrPress9}</div>
+              </div>
+
+              <div className="mx-auto mt-4 grid max-w-xs grid-cols-3 gap-2">
+                {['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map(
+                  (digit) => {
+                    const isAction = digit === '1' || digit === '2' || digit === '9';
+                    return (
+                      <button
+                        key={digit}
+                        type="button"
+                        onClick={() => void handleIvrKey(digit)}
+                        className={`flex h-11 flex-col items-center justify-center rounded-2xl font-bold transition active:scale-95 ${
+                          digit === '1'
+                            ? 'bg-[#c8f547] text-slate-950 hover:brightness-95'
+                            : digit === '2'
+                            ? 'bg-violet-400 text-slate-950 hover:bg-violet-300'
+                            : digit === '9'
+                            ? 'bg-rose-600 text-white hover:bg-rose-500'
+                            : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                        }`}
+                      >
+                        <span className="text-sm">{digit}</span>
+                        {isAction && (
+                          <span className="text-[9px] font-extrabold uppercase tracking-wide">
+                            {digit === '1' ? 'Refill' : digit === '2' ? 'Status' : '911'}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  }
+                )}
+              </div>
+
+              {ivrLog && (
+                <div className="mt-4 flex items-start gap-2 rounded-2xl bg-white/10 p-3 text-xs text-emerald-200">
+                  <Volume2 className="mt-0.5 h-4 w-4 shrink-0 text-[#c8f547]" />
+                  <span>{ivrLog}</span>
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
       ) : (
-        /* Tab B: Incoming Deliveries (Receiver Hand-Over) */
+        /* Tab B: Incoming Deliveries (Live ETA + Sealed Bag Photo + Receiver's 4-Digit OTP + Issue Reporting) */
         <section className="space-y-3">
-          {handoverSuccess && (
-            <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs font-bold text-emerald-900">
-              <Unlock className="h-4 w-4 shrink-0 text-emerald-700" />
-              <span>{handoverSuccess}</span>
+          {handoverFeedback && (
+            <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs font-bold text-amber-950">
+              {handoverFeedback}
             </div>
           )}
 
           {incomingOrders.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 shadow-xs">
-              No incoming packages ready for hand-over right now.
+            <div className="bento-card p-8 text-center text-xs text-slate-500">
+              No incoming packages in transit right now.
             </div>
           ) : (
             incomingOrders.map((ord) => {
-              const expectedToken = ord.qr_seal_token ?? ord.package_code;
-              const scanned = scannedByOrder[ord.id] ?? null;
-              const enteredOtp = otpByOrder[ord.id] ?? '';
-              const errMsg = errorByOrder[ord.id];
+              const assignedRoute = ord.assigned_route_id
+                ? routeById.get(ord.assigned_route_id)
+                : undefined;
+              const etaHours = assignedRoute?.eta_hours ?? 1.5;
               const photoSrc = ord.sealed_photo_url || '/sealed-pack-sample.svg';
+              const isArrived = ord.status === 'ARRIVED';
+              const issueOpen = issueOpenByOrder[ord.id] ?? false;
 
               return (
-                <div
-                  key={ord.id}
-                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
-                >
+                <div key={ord.id} className="bento-card p-5">
+                  {/* Flashing Arrival Banner */}
+                  {isArrived && (
+                    <div className="mb-3 flex items-center gap-2.5 rounded-2xl border border-emerald-400 bg-[#c8f547] px-4 py-3 text-xs font-extrabold text-slate-950 shadow-xs">
+                      <Bell className="h-4 w-4 shrink-0 animate-bounce" />
+                      <span>
+                        Carrier has arrived! Come out to inspect your sealed bag &amp; share your
+                        4-digit OTP below.
+                      </span>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2">
                         <Package className="h-4 w-4 text-teal-700" />
-                        <span className="rounded-md bg-slate-900 px-2 py-0.5 font-mono text-xs font-bold text-white">
+                        <span className="rounded-full bg-slate-900 px-2.5 py-0.5 font-mono text-xs font-bold text-white">
                           {ord.package_code}
                         </span>
-                        <span className="text-sm font-bold text-slate-900">
+                        <span className="text-sm font-extrabold text-slate-900">
                           {ord.medicine_name}
                         </span>
                       </div>
-                      <p className="mt-1 text-xs text-slate-600">
-                        {t.statuses[ord.status]} • {resident.village_name} ({ord.zone})
+                      <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                        <Clock className="h-3.5 w-3.5 text-teal-700" />
+                        {isArrived
+                          ? 'Arrived at drop-off point'
+                          : `${t.statuses[ord.status]} — ETA ~${etaHours} hrs`}
+                        {assignedRoute && (
+                          <span className="text-slate-400">
+                            • {assignedRoute.carrier_name}
+                          </span>
+                        )}
                       </p>
                     </div>
 
-                    <div className="flex flex-col items-end gap-1">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
-                        <Lock className="h-3 w-3" />
-                        Escrow {ord.escrow_status}: ${ord.fee_usd.toFixed(2)}
-                      </span>
-                      {ord.delivery_otp && (
-                        <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-800">
-                          {t.patient.demoHint}: {ord.delivery_otp}
-                        </span>
-                      )}
-                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                      <Lock className="h-3 w-3" />
+                      Escrow {ord.escrow_status}: ${ord.fee_usd.toFixed(2)}
+                    </span>
                   </div>
 
                   {/* Pharmacy's Uploaded Sealed Bag Photo */}
-                  <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                  <div className="mt-3 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
                     <div className="flex items-center justify-between border-b border-slate-200 bg-slate-100 px-3 py-1.5 text-[11px] font-bold text-slate-700">
                       <span className="inline-flex items-center gap-1.5">
                         <Camera className="h-3.5 w-3.5 text-teal-700" />
@@ -463,83 +648,58 @@ export function PatientPortalView({
                     <img
                       src={photoSrc}
                       alt={`Sealed medicine bag for ${ord.package_code}`}
-                      className="h-44 w-full object-contain bg-white p-2"
+                      className="h-44 w-full bg-white object-contain p-2"
                     />
                   </div>
 
-                  {/* Key 1: QR Seal Scan */}
-                  <div className="mt-3">
-                    <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                      Key 1 — Verify Intact QR Seal
+                  {/* Receiver's 4-Digit Handover OTP Display */}
+                  <div className="mt-3 rounded-2xl bg-[#14171a] p-4 text-white">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#c8f547]">
+                          <KeyRound className="h-4 w-4" />
+                          <span>Your 4-Digit Handover OTP</span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-300">
+                          Share this OTP with your carrier ONLY after checking the sealed bag.
+                        </p>
+                      </div>
+                      <div className="rounded-2xl bg-white px-4 py-2 font-mono text-xl font-black tracking-widest text-slate-950">
+                        {ord.delivery_otp ?? '----'}
+                      </div>
                     </div>
-                    <QrScannerPanel
-                      expectedToken={expectedToken}
-                      scannedToken={scanned}
-                      onTokenScanned={(tok) => {
-                        setScannedByOrder((prev) => ({ ...prev, [ord.id]: tok }));
-                        setErrorByOrder((prev) => ({ ...prev, [ord.id]: '' }));
-                      }}
-                      liveScanLabel={t.patient.liveScanBtn}
-                      simulateScanLabel={t.patient.simulateScanBtn}
-                    />
                   </div>
 
-                  {/* Key 2: 4-Digit OTP */}
-                  <div className="mt-3">
-                    <label className="mb-1 flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                      <KeyRound className="h-3.5 w-3.5" />
-                      Key 2 — {t.patient.enterOtp}
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={4}
-                      value={enteredOtp}
-                      onChange={(e) => {
-                        setOtpByOrder((prev) => ({ ...prev, [ord.id]: e.target.value }));
-                        setErrorByOrder((prev) => ({ ...prev, [ord.id]: '' }));
-                      }}
-                      placeholder="4-digit OTP"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm font-bold tracking-widest text-slate-900 focus:border-teal-600 focus:outline-none"
-                    />
-                  </div>
-
-                  {errMsg && (
-                    <p className="mt-2 rounded-lg bg-rose-100 px-3 py-1.5 text-xs font-semibold text-rose-800">
-                      {errMsg}
-                    </p>
-                  )}
-
-                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {/* Ping Carrier + Issue Reporting */}
+                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <button
                       type="button"
-                      disabled={busyId === ord.id}
-                      onClick={async () => {
-                        setBusyId(ord.id);
-                        try {
-                          const res = await onVerifyHandover(
-                            ord.id,
-                            scanned ?? '',
-                            enteredOtp
-                          );
-                          if (!res.ok) {
-                            setErrorByOrder((prev) => ({
-                              ...prev,
-                              [ord.id]: res.reason ?? 'Verification failed.',
-                            }));
-                          } else {
-                            setHandoverSuccess(
-                              `${ord.package_code} verified & delivered! Escrow released ($${ord.fee_usd.toFixed(2)}) and supply reset to 30 days.`
-                            );
-                          }
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-teal-800 disabled:opacity-50"
+                      onClick={() =>
+                        setPingMessageByOrder((prev) => ({
+                          ...prev,
+                          [ord.id]: `Ping sent to ${
+                            assignedRoute?.carrier_name ?? 'Carrier'
+                          } for ${ord.package_code}.`,
+                        }))
+                      }
+                      className="inline-flex items-center justify-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
                     >
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>{t.patient.verifyHandoverBtn}</span>
+                      <MessageSquare className="h-3.5 w-3.5 text-teal-700" />
+                      <span>Contact / Ping Carrier</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setIssueOpenByOrder((prev) => ({
+                          ...prev,
+                          [ord.id]: !issueOpen,
+                        }))
+                      }
+                      className="inline-flex items-center justify-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                    >
+                      <AlertCircle className="h-3.5 w-3.5" />
+                      <span>Report Missing Item</span>
                     </button>
 
                     <button
@@ -549,26 +709,96 @@ export function PatientPortalView({
                         setBusyId(ord.id);
                         try {
                           await onReportDamaged(ord.id);
-                          setHandoverSuccess(
+                          setHandoverFeedback(
                             `${ord.package_code} flagged for damaged seal. Escrow ($${ord.fee_usd.toFixed(2)}) REFUNDED.`
                           );
                         } finally {
                           setBusyId(null);
                         }
                       }}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 disabled:opacity-50"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-full border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
                     >
-                      <AlertTriangle className="h-4 w-4" />
-                      <span>{t.patient.reportDamagedBtn}</span>
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      <span>Damaged Seal (Refund)</span>
                     </button>
                   </div>
+
+                  {pingMessageByOrder[ord.id] && (
+                    <p className="mt-2 rounded-xl bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-900">
+                      {pingMessageByOrder[ord.id]}
+                    </p>
+                  )}
+
+                  {issueOpen && (
+                    <div className="mt-3 space-y-2.5 rounded-2xl border border-amber-300 bg-amber-50/70 p-3.5">
+                      <div className="text-xs font-extrabold text-amber-950">
+                        Partial Handover — Report Missing Item
+                      </div>
+                      <input
+                        type="text"
+                        value={issueNoteByOrder[ord.id] ?? ''}
+                        onChange={(e) =>
+                          setIssueNoteByOrder((prev) => ({
+                            ...prev,
+                            [ord.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="Describe missing item (e.g., 1 strip missing)"
+                        className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs"
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setIssueCameraOrderId(ord.id)}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-amber-400 bg-white px-3 py-1.5 text-xs font-bold text-amber-950"
+                        >
+                          <Camera className="h-3.5 w-3.5" />
+                          <span>
+                            {issuePhotoByOrder[ord.id]
+                              ? 'Retake Contents Photo'
+                              : 'Snap Contents Photo'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === ord.id}
+                          onClick={async () => {
+                            setBusyId(ord.id);
+                            try {
+                              await onReportMissingItem(
+                                ord.id,
+                                issuePhotoByOrder[ord.id] ?? null,
+                                issueNoteByOrder[ord.id] ?? '1 strip missing'
+                              );
+                              setHandoverFeedback(
+                                `${ord.package_code} marked DELIVERED_WITH_ISSUE for Admin/Pharmacy partial refund review.`
+                              );
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="rounded-full bg-amber-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-amber-800"
+                        >
+                          Submit Partial Handover
+                        </button>
+                      </div>
+                      {issuePhotoByOrder[ord.id] && (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={issuePhotoByOrder[ord.id]}
+                          alt="Missing item evidence"
+                          className="h-24 w-32 rounded-xl border border-amber-300 object-cover"
+                        />
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })
           )}
 
           {pastOrders.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="bento-card p-4">
               <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
                 Delivery History ({pastOrders.length})
               </h4>
@@ -576,17 +806,24 @@ export function PatientPortalView({
                 {pastOrders.map((ord) => (
                   <div
                     key={ord.id}
-                    className={`flex items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold ${
-                      ord.escrow_status === 'REFUNDED'
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-semibold ${
+                      ord.status === 'CANCELLED' || ord.escrow_status === 'REFUNDED'
                         ? 'bg-rose-50 text-rose-900'
+                        : ord.status === 'DELIVERED_WITH_ISSUE'
+                        ? 'bg-amber-50 text-amber-900'
                         : 'bg-emerald-50 text-emerald-900'
                     }`}
                   >
                     <span>
                       <span className="font-mono font-bold">{ord.package_code}</span> •{' '}
                       {ord.medicine_name}
+                      {ord.rejection_reason && (
+                        <span className="ml-1 text-[11px] font-normal">
+                          ({ord.rejection_reason})
+                        </span>
+                      )}
                     </span>
-                    <span className="rounded bg-white/80 px-2 py-0.5 text-[10px] font-extrabold">
+                    <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-extrabold">
                       {t.statuses[ord.status]} • {ord.escrow_status}
                     </span>
                   </div>
@@ -596,6 +833,27 @@ export function PatientPortalView({
           )}
         </section>
       )}
+
+      <CameraCaptureModal
+        isOpen={rxCameraOpen}
+        title="Snap / Upload Prescription (Rx)"
+        onClose={() => setRxCameraOpen(false)}
+        onCapture={(dataUrl) => setRxPhotoUrl(dataUrl)}
+      />
+
+      <CameraCaptureModal
+        isOpen={issueCameraOrderId !== null}
+        title="Snap Missing Item / Contents Photo"
+        onClose={() => setIssueCameraOrderId(null)}
+        onCapture={(dataUrl) => {
+          if (issueCameraOrderId) {
+            setIssuePhotoByOrder((prev) => ({
+              ...prev,
+              [issueCameraOrderId]: dataUrl,
+            }));
+          }
+        }}
+      />
     </div>
   );
 }

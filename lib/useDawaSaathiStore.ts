@@ -17,6 +17,7 @@ import type {
   HouseholdMedicineRecord,
   HouseholdRecord,
   OrderRecord,
+  OrderStatus,
   PrescriptionSource,
   RouteRecord,
 } from './types';
@@ -33,6 +34,15 @@ function nextPackageCode(existingOrders: OrderRecord[]): string {
   return `PKG-${maxNum + 1}`;
 }
 
+export function isTerminalOrderStatus(status: OrderStatus): boolean {
+  return (
+    status === 'DELIVERED' ||
+    status === 'DELIVERED_WITH_ISSUE' ||
+    status === 'DAMAGED_REFUNDED' ||
+    status === 'CANCELLED'
+  );
+}
+
 export function useDawaSaathiStore() {
   const [households, setHouseholds] = useState<HouseholdRecord[]>([]);
   const [medicines, setMedicines] = useState<HouseholdMedicineRecord[]>([]);
@@ -44,6 +54,7 @@ export function useDawaSaathiStore() {
   const [resetting, setResetting] = useState(false);
   const [isFallbackMode, setIsFallbackMode] = useState(false);
   const [dbMessage, setDbMessage] = useState<string | null>(null);
+  const [recentPickupBanner, setRecentPickupBanner] = useState<string | null>(null);
 
   const loadLocalSeed = useCallback(async (reason?: string) => {
     const logs = await buildSeedCustodyLogs();
@@ -53,6 +64,7 @@ export function useDawaSaathiStore() {
     setOrders(SEED_ORDERS);
     setCustodyLogs(logs);
     setIsFallbackMode(true);
+    setRecentPickupBanner(null);
     if (reason) setDbMessage(reason);
   }, []);
 
@@ -212,6 +224,7 @@ export function useDawaSaathiStore() {
       setOrders(SEED_ORDERS);
       setCustodyLogs(seedLogs);
       setIsFallbackMode(false);
+      setRecentPickupBanner(null);
       setDbMessage(null);
     } catch (err) {
       await loadLocalSeed(err instanceof Error ? err.message : 'Could not seed Supabase');
@@ -220,9 +233,6 @@ export function useDawaSaathiStore() {
     }
   }, [loadLocalSeed]);
 
-  /**
-   * Patient Sign-Up or Health Worker "Register Non-Smartphone Resident".
-   */
   const registerResident = useCallback(
     async (params: {
       headName: string;
@@ -264,22 +274,19 @@ export function useDawaSaathiStore() {
     [isFallbackMode]
   );
 
-  /**
-   * Creates a refill order (preventing duplicate active orders for same resident + medicine).
-   */
   const createRefillOrder = useCallback(
     async (params: {
       householdId: string;
       medicineName: string;
       prescriptionSource?: PrescriptionSource;
       isGeneric?: boolean;
+      rxPhotoUrl?: string | null;
     }): Promise<{ created: boolean; order: OrderRecord }> => {
       const existingActive = orders.find(
         (o) =>
           o.household_id === params.householdId &&
           o.medicine_name === params.medicineName &&
-          o.status !== 'DELIVERED' &&
-          o.status !== 'DAMAGED_REFUNDED'
+          !isTerminalOrderStatus(o.status)
       );
       if (existingActive) {
         return { created: false, order: existingActive };
@@ -302,7 +309,12 @@ export function useDawaSaathiStore() {
         escrow_status: 'HELD',
         fee_usd: 3.0,
         surge_level: 0,
+        rx_photo_url: params.rxPhotoUrl ?? '/rx-sample.svg',
         sealed_photo_url: null,
+        issue_photo_url: null,
+        issue_note: null,
+        rejection_reason: null,
+        arrived_at: null,
         packed_photo_timestamp: null,
         created_at: new Date().toISOString(),
       };
@@ -318,10 +330,6 @@ export function useDawaSaathiStore() {
     [households, isFallbackMode, orders]
   );
 
-  /**
-   * Global Demo Clock: Simulate +1 Day across ALL residents' chronic medicines,
-   * automatically triggering REFILL_REQUESTED when days_left / total_days <= 0.10.
-   */
   const simulateGlobalDayPassing = useCallback(async (): Promise<
     Array<{ residentName: string; medicineName: string; daysLeft: number; order: OrderRecord }>
   > => {
@@ -351,8 +359,7 @@ export function useDawaSaathiStore() {
           (o) =>
             o.household_id === med.household_id &&
             o.medicine_name === med.medicine_name &&
-            o.status !== 'DELIVERED' &&
-            o.status !== 'DAMAGED_REFUNDED'
+            !isTerminalOrderStatus(o.status)
         );
         if (!alreadyActive) {
           const hh = households.find((h) => h.id === med.household_id);
@@ -372,7 +379,12 @@ export function useDawaSaathiStore() {
             escrow_status: 'HELD',
             fee_usd: 3.0,
             surge_level: 0,
+            rx_photo_url: '/rx-sample.svg',
             sealed_photo_url: null,
+            issue_photo_url: null,
+            issue_note: null,
+            rejection_reason: null,
+            arrived_at: null,
             packed_photo_timestamp: null,
             created_at: new Date().toISOString(),
           };
@@ -397,11 +409,8 @@ export function useDawaSaathiStore() {
     return triggered;
   }, [households, isFallbackMode, medicines, orders]);
 
-  /**
-   * Patient: Link Telehealth e-Rx into the refill queue.
-   */
   const linkTelehealthRx = useCallback(
-    async (householdId: string) => {
+    async (householdId: string, rxPhotoUrl?: string | null) => {
       const hhMeds = medicines.filter((m) => m.household_id === householdId);
       const medCandidate =
         hhMeds.find(
@@ -410,8 +419,7 @@ export function useDawaSaathiStore() {
               (o) =>
                 o.household_id === householdId &&
                 o.medicine_name === m.medicine_name &&
-                o.status !== 'DELIVERED' &&
-                o.status !== 'DAMAGED_REFUNDED'
+                !isTerminalOrderStatus(o.status)
             )
         )?.medicine_name ?? 'Losartan 50mg';
 
@@ -420,14 +428,12 @@ export function useDawaSaathiStore() {
         medicineName: medCandidate,
         prescriptionSource: 'Telehealth e-Rx',
         isGeneric: true,
+        rxPhotoUrl,
       });
     },
     [createRefillOrder, medicines, orders]
   );
 
-  /**
-   * Partner Pharmacy: Toggle Generic Rx Discount on an order.
-   */
   const toggleGenericEquivalent = useCallback(
     async (orderId: string) => {
       const target = orders.find((o) => o.id === orderId);
@@ -451,8 +457,44 @@ export function useDawaSaathiStore() {
   );
 
   /**
-   * Partner Pharmacy: Verify Rx, save sealed bag photo, generate QR seal + 4-digit OTP, log PACKED block.
+   * Partner Pharmacy: Reject / Cancel (Invalid Rx) with reason.
    */
+  const rejectOrder = useCallback(
+    async (orderId: string, reason: string) => {
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) return;
+
+      const updatedFields = {
+        status: 'CANCELLED' as const,
+        rejection_reason: reason,
+        escrow_status: 'REFUNDED' as const,
+      };
+
+      if (!isFallbackMode) {
+        await supabase.from('orders').update(updatedFields).eq('id', orderId);
+      }
+
+      setOrders((prev) =>
+        prev.map((o) => (o.id === orderId ? { ...o, ...updatedFields } : o))
+      );
+
+      const log = await appendCustodyLog({
+        orderId: target.id,
+        packageCode: target.package_code,
+        eventType: 'CANCELLED',
+        actorRole: 'Metro Central Partner Pharmacy',
+        payload: {
+          rejection_reason: reason,
+          escrow_refunded: true,
+        },
+        currentLogs: custodyLogs,
+        useFallback: isFallbackMode,
+      });
+      setCustodyLogs((prev) => [...prev, log]);
+    },
+    [appendCustodyLog, custodyLogs, isFallbackMode, orders]
+  );
+
   const packAndSealOrder = useCallback(
     async (orderId: string, photoDataUrl?: string | null) => {
       const target = orders.find((o) => o.id === orderId);
@@ -501,9 +543,6 @@ export function useDawaSaathiStore() {
     [appendCustodyLog, custodyLogs, isFallbackMode, orders]
   );
 
-  /**
-   * Community Carrier: Post a trip into `routes` and auto-match available PHARMACY_PACKED packages going to that destination.
-   */
   const postCarrierTrip = useCallback(
     async (params: {
       carrierName: string;
@@ -572,9 +611,6 @@ export function useDawaSaathiStore() {
     [households, isFallbackMode, orders]
   );
 
-  /**
-   * System Dispatch: Auto-assign a destination batch of PHARMACY_PACKED orders to the #1 ranked route.
-   */
   const autoAssignBestRoute = useCallback(
     async (batchId: string, villageName: string, orderIds: string[]) => {
       const ranked = rankRoutesForVillage(routes, villageName, orderIds.length);
@@ -609,11 +645,6 @@ export function useDawaSaathiStore() {
     [isFallbackMode, routes]
   );
 
-  /**
-   * System Dispatch Fallback Surge Ladder:
-   * Step 1 (surge 0 -> 1): +$1.50 surge and reassign to 2nd-best route.
-   * Step 2 (surge >= 1 -> 2): escalate to FALLBACK_COURIER / Express Courier & Clinic Buffer Stock.
-   */
   const simulateBatchFallback = useCallback(
     async (batchId: string) => {
       const batchOrders = orders.filter(
@@ -751,7 +782,7 @@ export function useDawaSaathiStore() {
   );
 
   /**
-   * Community Carrier: Confirm pickup via QR scan -> PICKED_UP + chained custody block.
+   * Community Carrier: Confirm pickup via QR scan -> PICKED_UP + Pharmacy Verified Handover Banner.
    */
   const confirmCarrierPickup = useCallback(
     async (orderId: string, scannedToken: string) => {
@@ -770,6 +801,8 @@ export function useDawaSaathiStore() {
       setOrders((prev) =>
         prev.map((o) => (o.id === orderId ? { ...o, status: 'PICKED_UP' } : o))
       );
+
+      setRecentPickupBanner(`${target.package_code} verified & picked up by ${carrier}`);
 
       const newLog = await appendCustodyLog({
         orderId: target.id,
@@ -791,7 +824,60 @@ export function useDawaSaathiStore() {
   );
 
   /**
-   * Patient Receiver Hand-Over: QR Seal + 4-digit OTP -> DELIVERED, escrow RELEASED, days_left=30, DELIVERED block.
+   * Carrier or Admin Demo: Mark package ARRIVED at village drop-off -> notifies Patient.
+   */
+  const markCarrierArrived = useCallback(
+    async (orderId: string) => {
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) return;
+
+      const arrivedAt = new Date().toISOString();
+      const carrier =
+        routes.find((r) => r.id === target.assigned_route_id)?.carrier_name ??
+        'Verified Community Carrier';
+
+      if (!isFallbackMode) {
+        await supabase
+          .from('orders')
+          .update({ status: 'ARRIVED', arrived_at: arrivedAt })
+          .eq('id', orderId);
+      }
+
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === orderId ? { ...o, status: 'ARRIVED', arrived_at: arrivedAt } : o
+        )
+      );
+
+      const newLog = await appendCustodyLog({
+        orderId: target.id,
+        packageCode: target.package_code,
+        eventType: 'ARRIVED',
+        actorRole: `Carrier: ${carrier}`,
+        payload: {
+          arrived_at: arrivedAt,
+          zone: target.zone,
+        },
+        currentLogs: custodyLogs,
+        useFallback: isFallbackMode,
+      });
+      setCustodyLogs((prev) => [...prev, newLog]);
+    },
+    [appendCustodyLog, custodyLogs, isFallbackMode, orders, routes]
+  );
+
+  /**
+   * Admin Demo button: Simulate arrival for the first PICKED_UP order.
+   */
+  const simulateAnyCarrierArrival = useCallback(async () => {
+    const candidate = orders.find((o) => o.status === 'PICKED_UP');
+    if (!candidate) return null;
+    await markCarrierArrived(candidate.id);
+    return candidate.package_code;
+  }, [markCarrierArrived, orders]);
+
+  /**
+   * Carrier enters Receiver's 4-digit OTP (after QR seal match) -> DELIVERED, escrow RELEASED, days_left=30.
    */
   const verifyTwoKeyHandover = useCallback(
     async (orderId: string, scannedToken: string, enteredOtp: string) => {
@@ -833,12 +919,14 @@ export function useDawaSaathiStore() {
         )
       );
 
-      const hh = households.find((h) => h.id === target.household_id);
+      const carrier =
+        routes.find((r) => r.id === target.assigned_route_id)?.carrier_name ??
+        'Community Carrier';
       const newLog = await appendCustodyLog({
         orderId: target.id,
         packageCode: target.package_code,
         eventType: 'DELIVERED',
-        actorRole: `Resident: ${hh?.head_name ?? 'Patient'} (${target.zone})`,
+        actorRole: `Handover Verified: ${carrier} → Resident (${target.zone})`,
         payload: {
           qr_seal_verified: scannedToken,
           otp_verified: true,
@@ -851,30 +939,85 @@ export function useDawaSaathiStore() {
 
       return { ok: true };
     },
-    [appendCustodyLog, custodyLogs, households, isFallbackMode, orders]
+    [appendCustodyLog, custodyLogs, isFallbackMode, orders, routes]
   );
 
   /**
-   * Patient Receiver: Report Damaged Seal -> DAMAGED_REFUNDED + escrow REFUNDED + chained custody block.
+   * Missing Item / Partial Handover: snaps issue photo + note, completes handover of remaining medicine,
+   * flags DELIVERED_WITH_ISSUE for Admin/Pharmacy partial refund review.
    */
-  const reportDamagedSeal = useCallback(
-    async (orderId: string) => {
+  const reportMissingItemHandover = useCallback(
+    async (
+      orderId: string,
+      issuePhotoUrl: string | null,
+      issueNote: string
+    ) => {
       const target = orders.find((o) => o.id === orderId);
       if (!target) return;
 
+      const updatedFields = {
+        status: 'DELIVERED_WITH_ISSUE' as const,
+        issue_photo_url: issuePhotoUrl || '/sealed-pack-sample.svg',
+        issue_note: issueNote.trim() || 'Missing strip reported at handover',
+        escrow_status: 'HELD' as const,
+      };
+
       if (!isFallbackMode) {
+        await supabase.from('orders').update(updatedFields).eq('id', orderId);
         await supabase
-          .from('orders')
-          .update({ status: 'DAMAGED_REFUNDED', escrow_status: 'REFUNDED' })
-          .eq('id', orderId);
+          .from('household_medicines')
+          .update({ days_left: 30 })
+          .eq('household_id', target.household_id)
+          .eq('medicine_name', target.medicine_name);
       }
 
       setOrders((prev) =>
-        prev.map((o) =>
-          o.id === orderId
-            ? { ...o, status: 'DAMAGED_REFUNDED', escrow_status: 'REFUNDED' }
-            : o
+        prev.map((o) => (o.id === orderId ? { ...o, ...updatedFields } : o))
+      );
+      setMedicines((prev) =>
+        prev.map((m) =>
+          m.household_id === target.household_id &&
+          m.medicine_name === target.medicine_name
+            ? { ...m, days_left: 30 }
+            : m
         )
+      );
+
+      const newLog = await appendCustodyLog({
+        orderId: target.id,
+        packageCode: target.package_code,
+        eventType: 'DELIVERED_WITH_ISSUE',
+        actorRole: `Partial Handover Flagged (${target.zone})`,
+        payload: {
+          issue_note: updatedFields.issue_note,
+          partial_refund_review: true,
+        },
+        currentLogs: custodyLogs,
+        useFallback: isFallbackMode,
+      });
+      setCustodyLogs((prev) => [...prev, newLog]);
+    },
+    [appendCustodyLog, custodyLogs, isFallbackMode, orders]
+  );
+
+  const reportDamagedSeal = useCallback(
+    async (orderId: string, issuePhotoUrl?: string | null) => {
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) return;
+
+      const updatedFields = {
+        status: 'DAMAGED_REFUNDED' as const,
+        escrow_status: 'REFUNDED' as const,
+        issue_photo_url: issuePhotoUrl ?? target.issue_photo_url ?? '/sealed-pack-sample.svg',
+        issue_note: 'Damaged tamper seal reported by receiver',
+      };
+
+      if (!isFallbackMode) {
+        await supabase.from('orders').update(updatedFields).eq('id', orderId);
+      }
+
+      setOrders((prev) =>
+        prev.map((o) => (o.id === orderId ? { ...o, ...updatedFields } : o))
       );
 
       const hh = households.find((h) => h.id === target.household_id);
@@ -895,9 +1038,6 @@ export function useDawaSaathiStore() {
     [appendCustodyLog, custodyLogs, households, isFallbackMode, orders]
   );
 
-  /**
-   * Admin Audit Log: Mutate an older custody_logs row without recalculating hashes.
-   */
   const simulateRecordTampering = useCallback(async () => {
     const sorted = [...custodyLogs].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
     if (sorted.length === 0) return;
@@ -940,6 +1080,8 @@ export function useDawaSaathiStore() {
     resetting,
     isFallbackMode,
     dbMessage,
+    recentPickupBanner,
+    dismissPickupBanner: () => setRecentPickupBanner(null),
     fetchAll,
     resetAndSeedDemoData,
     registerResident,
@@ -947,12 +1089,16 @@ export function useDawaSaathiStore() {
     simulateGlobalDayPassing,
     linkTelehealthRx,
     toggleGenericEquivalent,
+    rejectOrder,
     packAndSealOrder,
     postCarrierTrip,
     autoAssignBestRoute,
     simulateBatchFallback,
     confirmCarrierPickup,
+    markCarrierArrived,
+    simulateAnyCarrierArrival,
     verifyTwoKeyHandover,
+    reportMissingItemHandover,
     reportDamagedSeal,
     simulateRecordTampering,
   };

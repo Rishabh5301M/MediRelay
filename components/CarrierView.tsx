@@ -2,16 +2,23 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   BadgeCheck,
+  BellRing,
+  Camera,
   CheckCircle2,
   EyeOff,
+  KeyRound,
   MapPin,
   Navigation,
   Package,
+  PhoneCall,
   Shield,
+  Sparkles,
   Wallet,
 } from 'lucide-react';
 import { VILLAGES } from '@/lib/routeMatch';
+import { CameraCaptureModal } from './CameraCaptureModal';
 import { QrScannerPanel } from './QrScannerPanel';
 import type { TranslationPack } from '@/lib/translations';
 import type {
@@ -38,6 +45,17 @@ interface CarrierViewProps {
     baseFeeUsd?: number;
   }) => Promise<{ route: RouteRecord; matchedOrderCodes: string[] }>;
   onConfirmPickup: (orderId: string, scannedToken: string) => Promise<boolean>;
+  onMarkArrived: (orderId: string) => Promise<void>;
+  onCompleteHandoverWithOtp: (
+    orderId: string,
+    scannedToken: string,
+    enteredOtp: string
+  ) => Promise<{ ok: boolean; reason?: string }>;
+  onReportMissingItem: (
+    orderId: string,
+    issuePhotoUrl: string | null,
+    issueNote: string
+  ) => Promise<void>;
 }
 
 export function CarrierView({
@@ -49,6 +67,9 @@ export function CarrierView({
   routes,
   onPostTrip,
   onConfirmPickup,
+  onMarkArrived,
+  onCompleteHandoverWithOtp,
+  onReportMissingItem,
 }: CarrierViewProps) {
   const [originLocation, setOriginLocation] = useState('Metro Central');
   const [destinationVillage, setDestinationVillage] = useState<string>(VILLAGES[0]);
@@ -58,7 +79,15 @@ export function CarrierView({
   const [postingTrip, setPostingTrip] = useState(false);
 
   const [acceptedBatches, setAcceptedBatches] = useState<Record<string, boolean>>({});
-  const [scannedByOrder, setScannedByOrder] = useState<Record<string, string>>({});
+  const [pickupScanByOrder, setPickupScanByOrder] = useState<Record<string, string>>({});
+  const [deliveryScanByOrder, setDeliveryScanByOrder] = useState<Record<string, string>>({});
+  const [otpByOrder, setOtpByOrder] = useState<Record<string, string>>({});
+  const [errByOrder, setErrByOrder] = useState<Record<string, string>>({});
+  const [pingNoticeByOrder, setPingNoticeByOrder] = useState<Record<string, string>>({});
+  const [issueOpenByOrder, setIssueOpenByOrder] = useState<Record<string, boolean>>({});
+  const [issueNoteByOrder, setIssueNoteByOrder] = useState<Record<string, string>>({});
+  const [issuePhotoByOrder, setIssuePhotoByOrder] = useState<Record<string, string>>({});
+  const [issueCameraOrderId, setIssueCameraOrderId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const householdById = useMemo(
@@ -71,8 +100,34 @@ export function CarrierView({
     [routes]
   );
 
+  // Carrier Earnings Wallet KPIs
+  const wallet = useMemo(() => {
+    let earned = 0;
+    let inTransitPending = 0;
+    for (const o of orders) {
+      if (o.status === 'DELIVERED' && o.escrow_status === 'RELEASED') {
+        earned += o.fee_usd;
+      } else if (
+        o.status === 'ASSIGNED' ||
+        o.status === 'PICKED_UP' ||
+        o.status === 'ARRIVED'
+      ) {
+        inTransitPending += o.fee_usd;
+      }
+    }
+    return { earned, inTransitPending };
+  }, [orders]);
+
   const carrierOrders = useMemo(
-    () => orders.filter((o) => o.status === 'ASSIGNED' || o.status === 'PICKED_UP'),
+    () =>
+      orders.filter(
+        (o) =>
+          o.status === 'ASSIGNED' ||
+          o.status === 'PICKED_UP' ||
+          o.status === 'ARRIVED' ||
+          o.status === 'DELIVERED' ||
+          o.status === 'DELIVERED_WITH_ISSUE'
+      ),
     [orders]
   );
 
@@ -130,138 +185,187 @@ export function CarrierView({
 
   return (
     <div className="space-y-4">
-      {/* Carrier Header + Verified Gov ID + Blind Privacy */}
-      <section className="rounded-2xl border border-teal-200 bg-white p-4 shadow-xs">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">{t.carrier.title}</h2>
-            <p className="text-xs text-slate-500">
-              Signed in as <strong className="text-slate-800">{carrierName}</strong> ({carrierType})
-            </p>
+      {/* Top Carrier Earnings Wallet Card */}
+      <section className="bento-dark p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wallet className="h-5 w-5 text-[#c8f547]" />
+            <h2 className="text-base font-extrabold">Carrier Earnings Wallet</h2>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900">
-            <BadgeCheck className="h-4 w-4 text-emerald-700" />
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-[#c8f547]">
+            <BadgeCheck className="h-4 w-4" />
             {t.carrier.verifiedBadge}
           </span>
         </div>
 
-        <div className="mt-3 flex items-center gap-2 rounded-xl border border-slate-900 bg-slate-900 px-3 py-2.5 text-xs font-semibold text-white">
-          <EyeOff className="h-4 w-4 shrink-0 text-amber-400" />
-          <span>{t.carrier.blindPrivacyBanner}</span>
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <div className="rounded-2xl bg-white/10 p-3.5">
+            <div className="text-[11px] font-semibold text-slate-300">
+              Total Money Earned (Released)
+            </div>
+            <div className="mt-1 text-2xl font-black text-[#c8f547]">
+              ${wallet.earned.toFixed(2)}
+            </div>
+          </div>
+          <div className="rounded-2xl bg-white/10 p-3.5">
+            <div className="text-[11px] font-semibold text-slate-300">
+              In-Transit Pending (Escrow)
+            </div>
+            <div className="mt-1 text-2xl font-black text-white">
+              ${wallet.inTransitPending.toFixed(2)}
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* Post My Trip Form (Live Supabase `routes` insertion + Auto-Match) */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-        <div className="mb-3 flex items-center gap-2">
-          <Navigation className="h-4 w-4 text-teal-700" />
-          <h3 className="text-sm font-bold text-slate-900">{t.carrier.postTripTitle}</h3>
-        </div>
-
-        <form
-          onSubmit={(e) => void handlePostTrip(e)}
-          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
-        >
-          <div>
-            <label className="mb-1 block text-[11px] font-bold text-slate-600">
-              Starting Location
-            </label>
-            <input
-              type="text"
-              required
-              value={originLocation}
-              onChange={(e) => setOriginLocation(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
-            />
+      {/* Post My Trip + Blind Privacy Protocol */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <section className="bento-card p-5 lg:col-span-7">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-lg font-extrabold tracking-tight text-slate-900">
+                {t.carrier.title}
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Signed in as <strong className="text-slate-800">{carrierName}</strong> (
+                {carrierType})
+              </p>
+            </div>
           </div>
 
-          <div>
-            <label className="mb-1 block text-[11px] font-bold text-slate-600">
-              Destination
-            </label>
-            <select
-              value={destinationVillage}
-              onChange={(e) => setDestinationVillage(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
+          <div className="mt-4">
+            <div className="mb-2.5 flex items-center gap-2">
+              <Navigation className="h-4 w-4 text-teal-700" />
+              <h4 className="text-sm font-extrabold text-slate-900">
+                {t.carrier.postTripTitle}
+              </h4>
+            </div>
+
+            <form
+              onSubmit={(e) => void handlePostTrip(e)}
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
             >
-              <option value="Pine Valley">Pine Valley (Zone 1)</option>
-              <option value="Oakridge">Oakridge (Zone 2)</option>
-              <option value="Riverbend">Riverbend (Zone 3)</option>
-            </select>
-          </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                  Starting Location
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={originLocation}
+                  onChange={(e) => setOriginLocation(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
+                />
+              </div>
 
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                  Destination
+                </label>
+                <select
+                  value={destinationVillage}
+                  onChange={(e) => setDestinationVillage(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
+                >
+                  <option value="Pine Valley">Pine Valley (Zone 1)</option>
+                  <option value="Oakridge">Oakridge (Zone 2)</option>
+                  <option value="Riverbend">Riverbend (Zone 3)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                  Departure / ETA (Hours)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.5"
+                  max="12"
+                  value={etaHours}
+                  onChange={(e) => setEtaHours(Number(e.target.value) || 1)}
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                  Spare Capacity (Packages)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={spareCapacity}
+                  onChange={(e) => setSpareCapacity(Number(e.target.value) || 1)}
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={postingTrip}
+                className="sm:col-span-2 rounded-full bg-teal-700 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-teal-800 disabled:opacity-50"
+              >
+                {t.carrier.postTripBtn}
+              </button>
+            </form>
+
+            {tripNotice && (
+              <p className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900">
+                {tripNotice}
+              </p>
+            )}
+          </div>
+        </section>
+
+        <section className="bento-card flex flex-col justify-between bg-slate-900 p-5 text-white lg:col-span-5">
           <div>
-            <label className="mb-1 block text-[11px] font-bold text-slate-600">
-              Departure / ETA (Hours)
-            </label>
-            <input
-              type="number"
-              step="0.1"
-              min="0.5"
-              max="12"
-              value={etaHours}
-              onChange={(e) => setEtaHours(Number(e.target.value) || 1)}
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
-            />
+            <div className="flex items-center gap-2 text-[#c8f547]">
+              <EyeOff className="h-5 w-5" />
+              <h3 className="text-sm font-extrabold uppercase tracking-wide">
+                Blind Privacy Protocol
+              </h3>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-slate-300">
+              {t.carrier.blindPrivacyBanner}
+            </p>
           </div>
 
-          <div>
-            <label className="mb-1 block text-[11px] font-bold text-slate-600">
-              Spare Capacity (Packages)
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={20}
-              value={spareCapacity}
-              onChange={(e) => setSpareCapacity(Number(e.target.value) || 1)}
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"
-            />
+          <div className="mt-4 rounded-2xl bg-white/10 p-3.5 text-xs">
+            <div className="font-bold text-[#c8f547]">How Handover Works:</div>
+            <ol className="mt-1.5 list-inside list-decimal space-y-1 text-[11px] text-slate-200">
+              <li>Scan QR at Pharmacy → Pickup Confirmed ✓</li>
+              <li>Tap Mark Arrived at destination → alerts Receiver</li>
+              <li>Enter Receiver&apos;s 4-digit OTP → Delivered &amp; Paid ✓</li>
+            </ol>
           </div>
+        </section>
+      </div>
 
-          <button
-            type="submit"
-            disabled={postingTrip}
-            className="sm:col-span-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-teal-800 disabled:opacity-50"
-          >
-            {t.carrier.postTripBtn}
-          </button>
-        </form>
-
-        {tripNotice && (
-          <p className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900">
-            {tripNotice}
-          </p>
-        )}
-      </section>
-
-      {/* Blind-Privacy Assigned Batches */}
+      {/* Blind-Privacy Assigned / In-Transit / Completed Batches */}
       {batches.length === 0 ? (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 text-center text-xs text-slate-500 shadow-xs">
+        <section className="bento-card p-6 text-center text-xs text-slate-500">
           No assigned batches yet. Post a trip above or assign a batch in System Dispatch.
         </section>
       ) : (
         batches.map((batch) => {
-          const allPickedUp = batch.orders.every((o) => o.status === 'PICKED_UP');
-          const isAccepted = acceptedBatches[batch.batchId] || allPickedUp;
+          const hasStartedAny = batch.orders.some((o) => o.status !== 'ASSIGNED');
+          const isAccepted = acceptedBatches[batch.batchId] || hasStartedAny;
 
           return (
-            <section
-              key={batch.batchId}
-              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
-            >
-              {/* Strictly ONLY package_code, zone, destination, batch_id, earnings ($) */}
+            <section key={batch.batchId} className="bento-card p-5">
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="rounded-md bg-teal-900 px-2 py-0.5 font-mono text-xs font-bold text-white">
+                    <span className="rounded-full bg-slate-900 px-3 py-0.5 font-mono text-xs font-bold text-white">
                       {batch.batchId}
                     </span>
                     <span className="text-xs font-semibold text-slate-600">
                       {batch.carrierLabel}
                     </span>
                   </div>
-                  <div className="mt-1.5 flex items-center gap-1 text-sm font-bold text-slate-900">
+                  <div className="mt-1.5 flex items-center gap-1 text-sm font-extrabold text-slate-900">
                     <MapPin className="h-4 w-4 text-teal-700" />
                     <span>
                       {batch.origin} → {batch.destination}
@@ -269,14 +373,12 @@ export function CarrierView({
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-emerald-50 px-3 py-2 text-right">
-                  <div className="flex items-center justify-end gap-1 text-[10px] font-bold uppercase text-emerald-700">
+                <div className="rounded-2xl bg-[#c8f547] px-3.5 py-2 text-right text-slate-950">
+                  <div className="flex items-center justify-end gap-1 text-[10px] font-extrabold uppercase">
                     <Wallet className="h-3 w-3" />
                     {t.carrier.batchEarnings}
                   </div>
-                  <div className="text-lg font-extrabold text-emerald-900">
-                    ${batch.totalFeeUsd.toFixed(2)}
-                  </div>
+                  <div className="text-lg font-black">${batch.totalFeeUsd.toFixed(2)}</div>
                 </div>
               </div>
 
@@ -286,7 +388,7 @@ export function CarrierView({
                   onClick={() =>
                     setAcceptedBatches((prev) => ({ ...prev, [batch.batchId]: true }))
                   }
-                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-sm font-bold text-white shadow-xs transition hover:bg-teal-800"
+                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-full bg-teal-700 px-4 py-3 text-sm font-bold text-white shadow-xs transition hover:bg-teal-800"
                 >
                   <Shield className="h-4 w-4" />
                   <span>{t.carrier.acceptBatchBtn}</span>
@@ -297,30 +399,34 @@ export function CarrierView({
                     const hh = householdById.get(ord.household_id);
                     const destination = hh?.village_name ?? batch.destination;
                     const sealToken = ord.qr_seal_token ?? ord.package_code;
-                    const scanned = scannedByOrder[ord.id] ?? null;
-                    const isPicked = ord.status === 'PICKED_UP';
+                    const pickupScanned = pickupScanByOrder[ord.id] ?? null;
+                    const deliveryScanned = deliveryScanByOrder[ord.id] ?? null;
+                    const enteredOtp = otpByOrder[ord.id] ?? '';
+                    const errMsg = errByOrder[ord.id];
+                    const issueOpen = issueOpenByOrder[ord.id] ?? false;
 
                     return (
                       <div
                         key={ord.id}
-                        className={`rounded-xl border p-3 ${
-                          isPicked
+                        className={`rounded-2xl border p-4 ${
+                          ord.status === 'DELIVERED' || ord.status === 'DELIVERED_WITH_ISSUE'
                             ? 'border-emerald-200 bg-emerald-50/70'
-                            : 'border-slate-200 bg-slate-50'
+                            : 'border-slate-200 bg-slate-50/80'
                         }`}
                       >
+                        {/* Strictly ONLY package_code, zone, destination, batch_id, payout */}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <Package className="h-4 w-4 text-teal-700" />
                             <span className="font-mono text-sm font-extrabold text-slate-900">
                               {ord.package_code}
                             </span>
-                            <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200">
+                            <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-bold text-slate-700 ring-1 ring-slate-200">
                               {ord.zone}
                             </span>
                           </div>
-                          <span className="text-xs font-bold text-emerald-800">
-                            Earnings: ${ord.fee_usd.toFixed(2)}
+                          <span className="text-xs font-extrabold text-emerald-800">
+                            Payout: ${ord.fee_usd.toFixed(2)}
                           </span>
                         </div>
 
@@ -329,18 +435,14 @@ export function CarrierView({
                           <span className="font-mono">{ord.batch_id}</span>
                         </p>
 
-                        {isPicked ? (
-                          <div className="mt-2.5 flex items-center gap-1.5 rounded-lg bg-emerald-100 px-3 py-2 text-xs font-bold text-emerald-900">
-                            <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                            <span>PICKED_UP • Custody Hash Logged</span>
-                          </div>
-                        ) : (
+                        {/* STEP 1: ASSIGNED -> Pickup QR Scan */}
+                        {ord.status === 'ASSIGNED' && (
                           <div className="mt-3 space-y-2.5">
                             <QrScannerPanel
                               expectedToken={sealToken}
-                              scannedToken={scanned}
+                              scannedToken={pickupScanned}
                               onTokenScanned={(tok) =>
-                                setScannedByOrder((prev) => ({ ...prev, [ord.id]: tok }))
+                                setPickupScanByOrder((prev) => ({ ...prev, [ord.id]: tok }))
                               }
                               liveScanLabel={t.carrier.liveScanBtn}
                               simulateScanLabel={t.carrier.simulateScanBtn}
@@ -348,20 +450,267 @@ export function CarrierView({
 
                             <button
                               type="button"
-                              disabled={scanned !== sealToken || busyId === ord.id}
+                              disabled={pickupScanned !== sealToken || busyId === ord.id}
                               onClick={async () => {
-                                if (!scanned) return;
+                                if (!pickupScanned) return;
                                 setBusyId(ord.id);
                                 try {
-                                  await onConfirmPickup(ord.id, scanned);
+                                  await onConfirmPickup(ord.id, pickupScanned);
                                 } finally {
                                   setBusyId(null);
                                 }
                               }}
-                              className="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+                              className="w-full rounded-full bg-slate-900 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
                             >
                               {t.carrier.confirmPickupBtn}
                             </button>
+                          </div>
+                        )}
+
+                        {/* STEP 2: PICKED_UP -> Pickup Confirmed ✓ + Mark Arrived / Call Receiver */}
+                        {ord.status === 'PICKED_UP' && (
+                          <div className="mt-3 space-y-2.5">
+                            <div className="flex items-center gap-1.5 rounded-xl bg-emerald-100 px-3 py-2 text-xs font-bold text-emerald-900">
+                              <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                              <span>Pickup Confirmed ✓</span>
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                              <button
+                                type="button"
+                                disabled={busyId === ord.id}
+                                onClick={async () => {
+                                  setBusyId(ord.id);
+                                  try {
+                                    await onMarkArrived(ord.id);
+                                  } finally {
+                                    setBusyId(null);
+                                  }
+                                }}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                              >
+                                <BellRing className="h-3.5 w-3.5" />
+                                <span>Mark Arrived / Notify Receiver</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPingNoticeByOrder((prev) => ({
+                                    ...prev,
+                                    [ord.id]: `Blind relay call/ping sent to Receiver in ${ord.zone}.`,
+                                  }))
+                                }
+                                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                              >
+                                <PhoneCall className="h-3.5 w-3.5 text-teal-700" />
+                                <span>Call / Ping Receiver</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={busyId === ord.id}
+                                onClick={async () => {
+                                  setBusyId(ord.id);
+                                  try {
+                                    await onMarkArrived(ord.id);
+                                  } finally {
+                                    setBusyId(null);
+                                  }
+                                }}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
+                              >
+                                <Sparkles className="h-3.5 w-3.5" />
+                                <span>Simulate Arrival</span>
+                              </button>
+                            </div>
+
+                            {pingNoticeByOrder[ord.id] && (
+                              <p className="rounded-xl bg-white px-3 py-2 text-xs font-semibold text-teal-900 ring-1 ring-teal-200">
+                                {pingNoticeByOrder[ord.id]}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {/* STEP 3: ARRIVED -> Carrier verifies QR Seal + Enters Receiver's 4-Digit OTP */}
+                        {ord.status === 'ARRIVED' && (
+                          <div className="mt-3 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#c8f547] px-3 py-2 text-xs font-extrabold text-slate-950">
+                              <span className="inline-flex items-center gap-1.5">
+                                <BellRing className="h-4 w-4" />
+                                Arrived! Receiver notified to share 4-digit OTP.
+                              </span>
+                              {ord.delivery_otp && (
+                                <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-slate-900">
+                                  Demo OTP: {ord.delivery_otp}
+                                </span>
+                              )}
+                            </div>
+
+                            <QrScannerPanel
+                              expectedToken={sealToken}
+                              scannedToken={deliveryScanned}
+                              onTokenScanned={(tok) => {
+                                setDeliveryScanByOrder((prev) => ({
+                                  ...prev,
+                                  [ord.id]: tok,
+                                }));
+                                setErrByOrder((prev) => ({ ...prev, [ord.id]: '' }));
+                              }}
+                              liveScanLabel={t.carrier.liveScanBtn}
+                              simulateScanLabel={t.carrier.simulateScanBtn}
+                            />
+
+                            <div>
+                              <label className="mb-1 flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                                <KeyRound className="h-3.5 w-3.5" />
+                                Enter Receiver&apos;s 4-Digit OTP
+                              </label>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={4}
+                                value={enteredOtp}
+                                onChange={(e) => {
+                                  setOtpByOrder((prev) => ({
+                                    ...prev,
+                                    [ord.id]: e.target.value,
+                                  }));
+                                  setErrByOrder((prev) => ({ ...prev, [ord.id]: '' }));
+                                }}
+                                placeholder="4-digit OTP from Receiver"
+                                className="w-full rounded-2xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm font-bold tracking-widest text-slate-900 focus:border-teal-600 focus:outline-none"
+                              />
+                            </div>
+
+                            {errMsg && (
+                              <p className="rounded-xl bg-rose-100 px-3 py-1.5 text-xs font-semibold text-rose-800">
+                                {errMsg}
+                              </p>
+                            )}
+
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <button
+                                type="button"
+                                disabled={busyId === ord.id}
+                                onClick={async () => {
+                                  setBusyId(ord.id);
+                                  try {
+                                    const res = await onCompleteHandoverWithOtp(
+                                      ord.id,
+                                      deliveryScanned ?? '',
+                                      enteredOtp
+                                    );
+                                    if (!res.ok) {
+                                      setErrByOrder((prev) => ({
+                                        ...prev,
+                                        [ord.id]: res.reason ?? 'Verification failed.',
+                                      }));
+                                    }
+                                  } finally {
+                                    setBusyId(null);
+                                  }
+                                }}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-4 w-4 text-[#c8f547]" />
+                                <span>Verify OTP &amp; Complete Handover</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setIssueOpenByOrder((prev) => ({
+                                    ...prev,
+                                    [ord.id]: !issueOpen,
+                                  }))
+                                }
+                                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-950 hover:bg-amber-100"
+                              >
+                                <AlertCircle className="h-4 w-4" />
+                                <span>Report Missing Item (Partial)</span>
+                              </button>
+                            </div>
+
+                            {issueOpen && (
+                              <div className="space-y-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-3.5">
+                                <div className="text-xs font-extrabold text-amber-950">
+                                  Partial Handover — Snap Contents &amp; Note Missing Item
+                                </div>
+                                <input
+                                  type="text"
+                                  value={issueNoteByOrder[ord.id] ?? ''}
+                                  onChange={(e) =>
+                                    setIssueNoteByOrder((prev) => ({
+                                      ...prev,
+                                      [ord.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="e.g., 1 strip missing from pack"
+                                  className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs"
+                                />
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setIssueCameraOrderId(ord.id)}
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-400 bg-white px-3 py-1.5 text-xs font-bold text-amber-950"
+                                  >
+                                    <Camera className="h-3.5 w-3.5" />
+                                    <span>
+                                      {issuePhotoByOrder[ord.id]
+                                        ? 'Retake Photo'
+                                        : 'Open Camera'}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyId === ord.id}
+                                    onClick={async () => {
+                                      setBusyId(ord.id);
+                                      try {
+                                        await onReportMissingItem(
+                                          ord.id,
+                                          issuePhotoByOrder[ord.id] ?? null,
+                                          issueNoteByOrder[ord.id] ?? '1 strip missing'
+                                        );
+                                      } finally {
+                                        setBusyId(null);
+                                      }
+                                    }}
+                                    className="rounded-full bg-amber-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-amber-800"
+                                  >
+                                    Complete Partial Handover
+                                  </button>
+                                </div>
+                                {issuePhotoByOrder[ord.id] && (
+                                  /* eslint-disable-next-line @next/next/no-img-element */
+                                  <img
+                                    src={issuePhotoByOrder[ord.id]}
+                                    alt="Missing item proof"
+                                    className="h-24 w-32 rounded-xl border border-amber-300 object-cover"
+                                  />
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* STEP 4: DELIVERED / DELIVERED_WITH_ISSUE */}
+                        {ord.status === 'DELIVERED' && (
+                          <div className="mt-2.5 flex items-center justify-between rounded-xl bg-emerald-100 px-3 py-2 text-xs font-extrabold text-emerald-900">
+                            <span className="inline-flex items-center gap-1.5">
+                              <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                              Delivered &amp; Paid ✓
+                            </span>
+                            <span>+${ord.fee_usd.toFixed(2)} Released</span>
+                          </div>
+                        )}
+
+                        {ord.status === 'DELIVERED_WITH_ISSUE' && (
+                          <div className="mt-2.5 flex items-center justify-between rounded-xl bg-amber-100 px-3 py-2 text-xs font-extrabold text-amber-950">
+                            <span>Partial Handover Logged • Admin Refund Review</span>
+                            <span>Escrow {ord.escrow_status}</span>
                           </div>
                         )}
                       </div>
@@ -373,6 +722,20 @@ export function CarrierView({
           );
         })
       )}
+
+      <CameraCaptureModal
+        isOpen={issueCameraOrderId !== null}
+        title="Snap Contents Photo for Missing Item"
+        onClose={() => setIssueCameraOrderId(null)}
+        onCapture={(dataUrl) => {
+          if (issueCameraOrderId) {
+            setIssuePhotoByOrder((prev) => ({
+              ...prev,
+              [issueCameraOrderId]: dataUrl,
+            }));
+          }
+        }}
+      />
     </div>
   );
 }

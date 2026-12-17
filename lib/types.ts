@@ -7,9 +7,12 @@ export type OrderStatus =
   | 'PHARMACY_PACKED'
   | 'ASSIGNED'
   | 'PICKED_UP'
+  | 'ARRIVED'
   | 'DELIVERED'
+  | 'DELIVERED_WITH_ISSUE'
   | 'FALLBACK_COURIER'
-  | 'DAMAGED_REFUNDED';
+  | 'DAMAGED_REFUNDED'
+  | 'CANCELLED';
 
 export type EscrowStatus = 'HELD' | 'RELEASED' | 'REFUNDED';
 
@@ -64,7 +67,12 @@ export interface OrderRecord {
   escrow_status: EscrowStatus;
   fee_usd: number;
   surge_level: number;
+  rx_photo_url: string | null;
   sealed_photo_url: string | null;
+  issue_photo_url: string | null;
+  issue_note: string | null;
+  rejection_reason: string | null;
+  arrived_at: string | null;
   packed_photo_timestamp: string | null;
   created_at: string;
 }
@@ -73,7 +81,14 @@ export interface CustodyLogRow {
   id: string;
   order_id: string;
   package_code: string;
-  event_type: 'PACKED' | 'PICKED_UP' | 'DELIVERED' | 'DAMAGED_REFUND';
+  event_type:
+    | 'PACKED'
+    | 'PICKED_UP'
+    | 'ARRIVED'
+    | 'DELIVERED'
+    | 'DELIVERED_WITH_ISSUE'
+    | 'DAMAGED_REFUND'
+    | 'CANCELLED';
   actor_role: string;
   timestamp: string;
   payload_json: string;

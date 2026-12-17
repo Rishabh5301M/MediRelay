@@ -59,9 +59,12 @@ CREATE TABLE orders (
     'PHARMACY_PACKED',
     'ASSIGNED',
     'PICKED_UP',
+    'ARRIVED',
     'DELIVERED',
+    'DELIVERED_WITH_ISSUE',
     'FALLBACK_COURIER',
-    'DAMAGED_REFUNDED'
+    'DAMAGED_REFUNDED',
+    'CANCELLED'
   )),
   assigned_route_id UUID REFERENCES routes(id) ON DELETE SET NULL,
   batch_id TEXT,
@@ -70,7 +73,12 @@ CREATE TABLE orders (
   escrow_status TEXT NOT NULL DEFAULT 'HELD' CHECK (escrow_status IN ('HELD', 'RELEASED', 'REFUNDED')),
   fee_usd NUMERIC(6,2) NOT NULL DEFAULT 3.00,
   surge_level INTEGER NOT NULL DEFAULT 0,
+  rx_photo_url TEXT,
   sealed_photo_url TEXT,
+  issue_photo_url TEXT,
+  issue_note TEXT,
+  rejection_reason TEXT,
+  arrived_at TIMESTAMPTZ,
   packed_photo_timestamp TEXT,
   created_at TEXT NOT NULL
 );
@@ -80,7 +88,15 @@ CREATE TABLE custody_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
   package_code TEXT NOT NULL,
-  event_type TEXT NOT NULL CHECK (event_type IN ('PACKED', 'PICKED_UP', 'DELIVERED', 'DAMAGED_REFUND')),
+  event_type TEXT NOT NULL CHECK (event_type IN (
+    'PACKED',
+    'PICKED_UP',
+    'ARRIVED',
+    'DELIVERED',
+    'DELIVERED_WITH_ISSUE',
+    'DAMAGED_REFUND',
+    'CANCELLED'
+  )),
   actor_role TEXT NOT NULL,
   timestamp TEXT NOT NULL,
   payload_json TEXT NOT NULL,
@@ -130,12 +146,12 @@ INSERT INTO routes (id, carrier_name, carrier_type, origin_location, village_nam
   ('20000000-0000-4000-8000-000000000204', 'Rural Health Van', 'health_worker', 'Metro Central', 'Riverbend', 2.20, 0.98, 8, 2, 3.00, TRUE),
   ('20000000-0000-4000-8000-000000000205', 'Jordan Lee (Regional Commuter)', 'commuter', 'Metro Central', 'Riverbend', 1.40, 0.89, 6, 1, 4.00, TRUE);
 
-INSERT INTO orders (id, package_code, household_id, zone, medicine_name, is_generic_equivalent, prescription_source, status, assigned_route_id, batch_id, qr_seal_token, delivery_otp, escrow_status, fee_usd, surge_level, sealed_photo_url, packed_photo_timestamp, created_at) VALUES
-  ('30000000-0000-4000-8000-000000000301', 'PKG-101', '10000000-0000-4000-8000-000000000101', 'Zone 1', 'Amlodipine 5mg', FALSE, 'Repeat Rx', 'REFILL_REQUESTED', NULL, NULL, NULL, NULL, 'HELD', 3.00, 0, NULL, NULL, '2026-12-16T06:15:00.000Z'),
-  ('30000000-0000-4000-8000-000000000302', 'PKG-102', '10000000-0000-4000-8000-000000000105', 'Zone 3', 'Metformin 500mg', TRUE, 'Repeat Rx', 'REFILL_REQUESTED', NULL, NULL, NULL, NULL, 'HELD', 3.00, 0, NULL, NULL, '2026-12-16T06:25:00.000Z'),
-  ('30000000-0000-4000-8000-000000000303', 'PKG-103', '10000000-0000-4000-8000-000000000103', 'Zone 2', 'Metformin 500mg', TRUE, 'Repeat Rx', 'PHARMACY_PACKED', NULL, NULL, 'SEAL-MR-103-9A7C', '3914', 'HELD', 3.00, 0, '/sealed-pack-sample.svg', '2026-12-16T07:05:00.000Z', '2026-12-16T06:40:00.000Z'),
-  ('30000000-0000-4000-8000-000000000304', 'PKG-104', '10000000-0000-4000-8000-000000000106', 'Zone 3', 'Amlodipine 5mg', TRUE, 'Telehealth e-Rx', 'ASSIGNED', '20000000-0000-4000-8000-000000000204', 'BATCH-RVB-01', 'SEAL-MR-104-4F2E', '7261', 'HELD', 3.00, 0, '/sealed-pack-sample.svg', '2026-12-16T07:15:00.000Z', '2026-12-16T06:50:00.000Z'),
-  ('30000000-0000-4000-8000-000000000305', 'PKG-105', '10000000-0000-4000-8000-000000000101', 'Zone 1', 'Atorvastatin 10mg', TRUE, 'Repeat Rx', 'PICKED_UP', '20000000-0000-4000-8000-000000000202', 'BATCH-PNV-00', 'SEAL-MR-105-8B1D', '4829', 'HELD', 3.50, 0, '/sealed-pack-sample.svg', '2026-12-16T07:25:00.000Z', '2026-12-16T07:00:00.000Z');
+INSERT INTO orders (id, package_code, household_id, zone, medicine_name, is_generic_equivalent, prescription_source, status, assigned_route_id, batch_id, qr_seal_token, delivery_otp, escrow_status, fee_usd, surge_level, rx_photo_url, sealed_photo_url, packed_photo_timestamp, created_at) VALUES
+  ('30000000-0000-4000-8000-000000000301', 'PKG-101', '10000000-0000-4000-8000-000000000101', 'Zone 1', 'Amlodipine 5mg', FALSE, 'Repeat Rx', 'REFILL_REQUESTED', NULL, NULL, NULL, NULL, 'HELD', 3.00, 0, '/rx-sample.svg', NULL, NULL, '2026-12-16T06:15:00.000Z'),
+  ('30000000-0000-4000-8000-000000000302', 'PKG-102', '10000000-0000-4000-8000-000000000105', 'Zone 3', 'Metformin 500mg', TRUE, 'Repeat Rx', 'REFILL_REQUESTED', NULL, NULL, NULL, NULL, 'HELD', 3.00, 0, '/rx-sample.svg', NULL, NULL, '2026-12-16T06:25:00.000Z'),
+  ('30000000-0000-4000-8000-000000000303', 'PKG-103', '10000000-0000-4000-8000-000000000103', 'Zone 2', 'Metformin 500mg', TRUE, 'Repeat Rx', 'PHARMACY_PACKED', NULL, NULL, 'SEAL-MR-103-9A7C', '3914', 'HELD', 3.00, 0, '/rx-sample.svg', '/sealed-pack-sample.svg', '2026-12-16T07:05:00.000Z', '2026-12-16T06:40:00.000Z'),
+  ('30000000-0000-4000-8000-000000000304', 'PKG-104', '10000000-0000-4000-8000-000000000106', 'Zone 3', 'Amlodipine 5mg', TRUE, 'Telehealth e-Rx', 'ASSIGNED', '20000000-0000-4000-8000-000000000204', 'BATCH-RVB-01', 'SEAL-MR-104-4F2E', '7261', 'HELD', 3.00, 0, '/rx-sample.svg', '/sealed-pack-sample.svg', '2026-12-16T07:15:00.000Z', '2026-12-16T06:50:00.000Z'),
+  ('30000000-0000-4000-8000-000000000305', 'PKG-105', '10000000-0000-4000-8000-000000000101', 'Zone 1', 'Atorvastatin 10mg', TRUE, 'Repeat Rx', 'PICKED_UP', '20000000-0000-4000-8000-000000000202', 'BATCH-PNV-00', 'SEAL-MR-105-8B1D', '4829', 'HELD', 3.50, 0, '/rx-sample.svg', '/sealed-pack-sample.svg', '2026-12-16T07:25:00.000Z', '2026-12-16T07:00:00.000Z');
 
 INSERT INTO custody_logs (id, order_id, package_code, event_type, actor_role, timestamp, payload_json, prev_hash, curr_hash) VALUES
   (
@@ -182,3 +198,10 @@ INSERT INTO custody_logs (id, order_id, package_code, event_type, actor_role, ti
     '596c3e99ee30e8dbe635c66e7d0e478475aa835e5a18b0ca0f31220bd5dbe171',
     'a0f0c90996c98ca2090b38860bfcc0679c4da00c967a96aa10f0ac1f4b2bb9ff'
   );
+
+-- Safe upgrade statements for existing databases
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS rx_photo_url TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS issue_photo_url TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS issue_note TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS arrived_at TIMESTAMPTZ;

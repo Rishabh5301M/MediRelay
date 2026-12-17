@@ -4,15 +4,19 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
+  BellRing,
   Bus,
   CalendarPlus,
+  Camera,
   CheckCircle2,
+  Clock,
   Link2Off,
   Route as RouteIcon,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Truck,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -45,6 +49,7 @@ interface AdminDispatchAuditViewProps {
       order: OrderRecord;
     }>
   >;
+  onSimulateCarrierArrival: () => Promise<string | null>;
   onAutoAssignBestRoute: (
     batchId: string,
     villageName: string,
@@ -61,6 +66,7 @@ export function AdminDispatchAuditView({
   routes,
   custodyLogs,
   onSimulateGlobalDay,
+  onSimulateCarrierArrival,
   onAutoAssignBestRoute,
   onSimulateFallback,
   onSimulateTamper,
@@ -68,6 +74,10 @@ export function AdminDispatchAuditView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [clockNotice, setClockNotice] = useState<string | null>(null);
   const [tampering, setTampering] = useState(false);
+  const [liveTime, setLiveTime] = useState<string>('');
+  const [previewPhoto, setPreviewPhoto] = useState<{ title: string; url: string } | null>(
+    null
+  );
 
   const [chainReport, setChainReport] = useState<ChainVerificationResult>({
     isValid: true,
@@ -76,6 +86,22 @@ export function AdminDispatchAuditView({
     brokenLinkCount: 0,
     blocks: [],
   });
+
+  // Live Real-Time Clock
+  useEffect(() => {
+    const update = () => {
+      setLiveTime(
+        new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        })
+      );
+    };
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -90,6 +116,11 @@ export function AdminDispatchAuditView({
   const routeById = useMemo(
     () => new Map(routes.map((r) => [r.id, r])),
     [routes]
+  );
+
+  const orderById = useMemo(
+    () => new Map(orders.map((o) => [o.id, o])),
+    [orders]
   );
 
   const packedCount = useMemo(
@@ -150,39 +181,113 @@ export function AdminDispatchAuditView({
     }
   };
 
+  const handleSimulateArrival = async () => {
+    setBusyId('arrival');
+    try {
+      const pkg = await onSimulateCarrierArrival();
+      setClockNotice(
+        pkg
+          ? `${pkg} marked ARRIVED! Patient screen now displays arrival alert & handover prompt.`
+          : 'No PICKED_UP package in transit right now.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const topScore = rankedRoutes[0]?.score ?? 0;
+
+  const ordersWithEvidence = useMemo(
+    () =>
+      orders.filter(
+        (o) => o.rx_photo_url || o.sealed_photo_url || o.issue_photo_url
+      ),
+    [orders]
+  );
+
   return (
     <div className="space-y-4">
-      {/* Header + Global Demo Clock */}
-      <section className="rounded-2xl border border-teal-200 bg-white p-4 shadow-xs">
+      {/* Header + Live Real-Time Clock + Demo Fast-Forward Controls */}
+      <section className="bento-card p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-bold text-slate-900">{t.admin.title}</h2>
-            <p className="text-xs text-slate-500">{t.admin.subtitle}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">
+                {t.admin.title}
+              </h2>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3 py-1 font-mono text-xs font-bold text-[#c8f547]">
+                <Clock className="h-3.5 w-3.5" />
+                <span>{liveTime || 'Live'}</span>
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-500">{t.admin.subtitle}</p>
           </div>
 
-          <button
-            type="button"
-            disabled={busyId === 'clock'}
-            onClick={() => void handleSimulateClock()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-800 disabled:opacity-50"
-          >
-            <CalendarPlus className="h-4 w-4" />
-            <span>{t.simulateClock}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busyId === 'clock'}
+              onClick={() => void handleSimulateClock()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-50"
+            >
+              <CalendarPlus className="h-4 w-4 text-[#c8f547]" />
+              <span>Simulate +1 Day</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyId === 'arrival'}
+              onClick={() => void handleSimulateArrival()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-teal-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-teal-800 disabled:opacity-50"
+            >
+              <BellRing className="h-4 w-4" />
+              <span>Simulate Carrier Arrival</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-2xl bg-[#f5f3ff] p-3 ring-1 ring-violet-100">
+            <div className="text-[11px] font-bold text-violet-900/70">Top Route Score</div>
+            <div className="mt-0.5 text-2xl font-black text-slate-900">
+              {topScore.toFixed(1)}
+            </div>
+          </div>
+          <div className="rounded-2xl bg-emerald-50 p-3 ring-1 ring-emerald-100">
+            <div className="text-[11px] font-bold text-emerald-800">Ready Batches</div>
+            <div className="mt-0.5 text-2xl font-black text-emerald-950">
+              {readyBatches.length}
+            </div>
+          </div>
+          <div className="rounded-2xl bg-amber-50 p-3 ring-1 ring-amber-100">
+            <div className="text-[11px] font-bold text-amber-800">Active Dispatch</div>
+            <div className="mt-0.5 text-2xl font-black text-amber-950">
+              {activeAssignedBatches.length}
+            </div>
+          </div>
+          <div className="rounded-2xl bg-slate-900 p-3 text-white">
+            <div className="text-[11px] font-bold text-slate-400">Audit Ledger</div>
+            <div className="mt-0.5 flex items-center gap-1.5 text-2xl font-black text-[#c8f547]">
+              {chainReport.totalRecords}
+              <span className="text-xs font-bold text-white">
+                {chainReport.isValid ? '✓' : '⚠'}
+              </span>
+            </div>
+          </div>
         </div>
 
         {clockNotice && (
-          <p className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-900">
+          <p className="mt-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-900">
             {clockNotice}
           </p>
         )}
       </section>
 
       {/* Auto-Dispatch Route Match Engine */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+      <section className="bento-card p-5">
         <div className="mb-3 flex items-center gap-2">
           <RouteIcon className="h-4 w-4 text-teal-700" />
-          <h3 className="text-sm font-bold text-slate-900">
+          <h3 className="text-sm font-extrabold text-slate-900">
             {t.admin.routeMatchTitle}
           </h3>
         </div>
@@ -197,7 +302,7 @@ export function AdminDispatchAuditView({
               return (
                 <div
                   key={batch.batchId}
-                  className="rounded-xl border border-teal-300 bg-teal-50 p-3"
+                  className="rounded-2xl border border-teal-300 bg-teal-50/70 p-3.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -231,7 +336,7 @@ export function AdminDispatchAuditView({
                           setBusyId(null);
                         }
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-teal-800 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-teal-700 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-teal-800 disabled:opacity-50"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>{t.admin.autoAssignBtn}</span>
@@ -242,7 +347,7 @@ export function AdminDispatchAuditView({
             })}
           </div>
         ) : (
-          <p className="mb-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
+          <p className="mb-4 rounded-2xl bg-slate-50 p-3.5 text-xs text-slate-500">
             No unpacked/unassigned batches waiting. Pack an order in Partner Pharmacy to queue a batch.
           </p>
         )}
@@ -251,17 +356,17 @@ export function AdminDispatchAuditView({
         <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
           {t.admin.rankedRoutesTitle} (Target: {primaryDestination})
         </h4>
-        <div className="overflow-x-auto rounded-xl border border-slate-200">
+        <div className="overflow-x-auto rounded-2xl border border-slate-200">
           <table className="w-full min-w-[560px] text-left text-xs">
             <thead className="bg-slate-100 text-[11px] uppercase text-slate-600">
               <tr>
-                <th className="px-3 py-2">Rank & Carrier</th>
-                <th className="px-3 py-2">Route</th>
-                <th className="px-3 py-2">ETA</th>
-                <th className="px-3 py-2">Rel.</th>
-                <th className="px-3 py-2">Slots</th>
-                <th className="px-3 py-2">Fee</th>
-                <th className="px-3 py-2 text-right">Score</th>
+                <th className="px-3 py-2.5">Rank &amp; Carrier</th>
+                <th className="px-3 py-2.5">Route</th>
+                <th className="px-3 py-2.5">ETA</th>
+                <th className="px-3 py-2.5">Rel.</th>
+                <th className="px-3 py-2.5">Slots</th>
+                <th className="px-3 py-2.5">Fee</th>
+                <th className="px-3 py-2.5 text-right">Score</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 bg-white">
@@ -275,7 +380,7 @@ export function AdminDispatchAuditView({
                       <span
                         className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
                           idx === 0
-                            ? 'bg-emerald-600 text-white'
+                            ? 'bg-[#c8f547] text-slate-950'
                             : 'bg-slate-200 text-slate-700'
                         }`}
                       >
@@ -302,7 +407,7 @@ export function AdminDispatchAuditView({
                     ${ranked.route.base_fee_usd.toFixed(2)}
                   </td>
                   <td className="px-3 py-2.5 text-right">
-                    <span className="rounded-md bg-slate-900 px-2 py-0.5 font-mono font-bold text-white">
+                    <span className="rounded-full bg-slate-900 px-2.5 py-0.5 font-mono font-bold text-white">
                       {ranked.score.toFixed(1)}
                     </span>
                   </td>
@@ -314,16 +419,16 @@ export function AdminDispatchAuditView({
       </section>
 
       {/* Surge Fallback Ladder */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+      <section className="bento-card p-5">
         <div className="mb-3 flex items-center gap-2">
           <Zap className="h-4 w-4 text-amber-600" />
-          <h3 className="text-sm font-bold text-slate-900">
+          <h3 className="text-sm font-extrabold text-slate-900">
             {t.admin.activeBatchesTitle}
           </h3>
         </div>
 
         {activeAssignedBatches.length === 0 ? (
-          <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
+          <p className="rounded-2xl bg-slate-50 p-3.5 text-xs text-slate-500">
             No active assigned batches in dispatch.
           </p>
         ) : (
@@ -331,7 +436,7 @@ export function AdminDispatchAuditView({
             {activeAssignedBatches.map((batch) => (
               <div
                 key={batch.batchId}
-                className={`rounded-xl border p-3 ${
+                className={`rounded-2xl border p-3.5 ${
                   batch.isFallbackCourier
                     ? 'border-indigo-300 bg-indigo-50'
                     : batch.surgeLevel > 0
@@ -345,7 +450,7 @@ export function AdminDispatchAuditView({
                       <span className="font-mono text-xs font-extrabold text-slate-900">
                         {batch.batchId}
                       </span>
-                      <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-slate-700 ring-1 ring-slate-200">
+                      <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-700 ring-1 ring-slate-200">
                         {t.admin.surgeLabel}: {batch.surgeLevel}
                       </span>
                     </div>
@@ -382,13 +487,13 @@ export function AdminDispatchAuditView({
                           setBusyId(null);
                         }
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800 transition hover:bg-rose-100 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-800 transition hover:bg-rose-100 disabled:opacity-50"
                     >
                       <AlertTriangle className="h-3.5 w-3.5" />
                       <span>{t.admin.simulateRejectBtn}</span>
                     </button>
                   ) : (
-                    <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-800">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-800">
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       Guaranteed Delivery
                     </span>
@@ -400,10 +505,92 @@ export function AdminDispatchAuditView({
         )}
       </section>
 
+      {/* Order Photo Evidence Inspector (Rx + Sealed Bag + Issue Photos) */}
+      <section className="bento-card p-5">
+        <div className="mb-3 flex items-center gap-2">
+          <Camera className="h-4 w-4 text-teal-700" />
+          <h3 className="text-sm font-extrabold text-slate-900">
+            Order Photo Evidence &amp; Issue Review ({ordersWithEvidence.length})
+          </h3>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {ordersWithEvidence.map((ord) => (
+            <div
+              key={ord.id}
+              className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono font-extrabold text-slate-900">
+                  {ord.package_code} • {ord.medicine_name}
+                </span>
+                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200">
+                  {t.statuses[ord.status]}
+                </span>
+              </div>
+
+              {ord.issue_note && (
+                <p className="mt-1 rounded-lg bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-950">
+                  Issue Note: {ord.issue_note}
+                </p>
+              )}
+
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {ord.rx_photo_url && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewPhoto({
+                        title: `${ord.package_code} — Patient Prescription (Rx)`,
+                        url: ord.rx_photo_url!,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-1 text-[11px] font-bold text-indigo-900 hover:bg-indigo-200"
+                  >
+                    <Camera className="h-3 w-3" />
+                    <span>View Rx Photo</span>
+                  </button>
+                )}
+                {ord.sealed_photo_url && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewPhoto({
+                        title: `${ord.package_code} — Pharmacy Sealed Bag Photo`,
+                        url: ord.sealed_photo_url!,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-900 hover:bg-emerald-200"
+                  >
+                    <Camera className="h-3 w-3" />
+                    <span>View Sealed Bag</span>
+                  </button>
+                )}
+                {ord.issue_photo_url && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewPhoto({
+                        title: `${ord.package_code} — Missing Item / Damage Photo`,
+                        url: ord.issue_photo_url!,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-1 text-[11px] font-bold text-rose-900 hover:bg-rose-200"
+                  >
+                    <Camera className="h-3 w-3" />
+                    <span>View Issue Photo</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
       {/* SHA-256 Hash-Chained Custody Audit Log */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+      <section className="bento-card p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-slate-900">{t.admin.auditTitle}</h3>
+          <h3 className="text-sm font-extrabold text-slate-900">{t.admin.auditTitle}</h3>
           <button
             type="button"
             disabled={tampering || custodyLogs.length === 0}
@@ -415,7 +602,7 @@ export function AdminDispatchAuditView({
                 setTampering(false);
               }
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 bg-rose-50 px-3.5 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 disabled:opacity-50"
           >
             <ShieldAlert className="h-3.5 w-3.5" />
             <span>{t.admin.simulateTamperBtn}</span>
@@ -423,7 +610,7 @@ export function AdminDispatchAuditView({
         </div>
 
         <div
-          className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 ${
+          className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border p-3.5 ${
             chainReport.isValid
               ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
               : 'border-rose-400 bg-rose-600 text-white'
@@ -444,7 +631,7 @@ export function AdminDispatchAuditView({
           <span
             className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold ${
               chainReport.isValid
-                ? 'bg-emerald-200 text-emerald-900'
+                ? 'bg-[#c8f547] text-slate-950'
                 : 'bg-rose-900 text-rose-100'
             }`}
           >
@@ -456,21 +643,22 @@ export function AdminDispatchAuditView({
           {chainReport.blocks.map((block) => {
             const isTampered = block.status === 'TAMPERED';
             const isBroken = block.status === 'BROKEN_DOWNSTREAM';
+            const linkedOrder = orderById.get(block.log.order_id);
 
             return (
               <div
                 key={block.log.id}
-                className={`rounded-xl border p-3 text-xs ${
+                className={`rounded-2xl border p-3.5 text-xs ${
                   isTampered
                     ? 'border-rose-500 bg-rose-50 ring-2 ring-rose-400/50'
                     : isBroken
                     ? 'border-amber-400 bg-amber-50'
-                    : 'border-slate-200 bg-slate-50'
+                    : 'border-slate-200 bg-slate-50/80'
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                    <span className="rounded-full bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
                       #{block.index + 1}
                     </span>
                     <span className="font-mono font-bold text-slate-900">
@@ -481,24 +669,69 @@ export function AdminDispatchAuditView({
                     </span>
                   </div>
 
-                  {isTampered && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                      <AlertOctagon className="h-3 w-3" />
-                      {t.admin.tamperedBlockBadge}
-                    </span>
-                  )}
-                  {isBroken && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                      <Link2Off className="h-3 w-3" />
-                      {t.admin.brokenLinkBadge}
-                    </span>
-                  )}
-                  {block.status === 'VALID' && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                      <CheckCircle2 className="h-3 w-3" />
-                      SHA-256 VALID
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {linkedOrder?.rx_photo_url && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewPhoto({
+                            title: `${block.log.package_code} — Rx Photo`,
+                            url: linkedOrder.rx_photo_url!,
+                          })
+                        }
+                        className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-50"
+                      >
+                        Rx Photo
+                      </button>
+                    )}
+                    {linkedOrder?.sealed_photo_url && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewPhoto({
+                            title: `${block.log.package_code} — Sealed Bag Photo`,
+                            url: linkedOrder.sealed_photo_url!,
+                          })
+                        }
+                        className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-teal-800 ring-1 ring-teal-200 hover:bg-teal-50"
+                      >
+                        Bag Photo
+                      </button>
+                    )}
+                    {linkedOrder?.issue_photo_url && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewPhoto({
+                            title: `${block.log.package_code} — Issue Photo`,
+                            url: linkedOrder.issue_photo_url!,
+                          })
+                        }
+                        className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800"
+                      >
+                        Issue Photo
+                      </button>
+                    )}
+
+                    {isTampered && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                        <AlertOctagon className="h-3 w-3" />
+                        {t.admin.tamperedBlockBadge}
+                      </span>
+                    )}
+                    {isBroken && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                        <Link2Off className="h-3 w-3" />
+                        {t.admin.brokenLinkBadge}
+                      </span>
+                    )}
+                    {block.status === 'VALID' && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                        <CheckCircle2 className="h-3 w-3" />
+                        SHA-256 VALID
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-1.5 text-[11px] text-slate-700">
@@ -506,7 +739,7 @@ export function AdminDispatchAuditView({
                   <span className="font-mono text-slate-500">{block.log.timestamp}</span>
                 </div>
 
-                <div className="mt-1 overflow-x-auto rounded bg-white p-2 font-mono text-[10px] text-slate-700 ring-1 ring-slate-200">
+                <div className="mt-1.5 overflow-x-auto rounded-xl bg-white p-2.5 font-mono text-[10px] text-slate-700 ring-1 ring-slate-200">
                   <div>
                     <span className="font-bold text-slate-500">payload:</span>{' '}
                     {block.log.payload_json}
@@ -530,6 +763,36 @@ export function AdminDispatchAuditView({
           })}
         </div>
       </section>
+
+      {/* Photo Preview Lightbox Modal */}
+      {previewPhoto && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-lg rounded-3xl bg-white p-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <span className="text-xs font-extrabold text-slate-900">
+                {previewPhoto.title}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewPhoto(null)}
+                className="rounded-full p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={previewPhoto.url}
+              alt={previewPhoto.title}
+              className="mt-3 max-h-[70vh] w-full rounded-2xl bg-slate-50 object-contain"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
