@@ -160,7 +160,7 @@ export function HealthWorkerView({
             className="inline-flex items-center gap-1.5 rounded-full border border-teal-300 bg-teal-50 px-3.5 py-2 text-xs font-bold text-teal-900 hover:bg-teal-100"
           >
             <Camera className="h-3.5 w-3.5 text-teal-700" />
-            <span>{rxPhotoUrl ? 'Rx Photo Attached ✓' : 'Snap / Upload Prescription (Rx)'}</span>
+            <span>{rxPhotoUrl ? 'Rx Photo Attached \u2713' : 'Snap / Upload Prescription (Rx)'}</span>
           </button>
         </div>
 
@@ -193,7 +193,7 @@ export function HealthWorkerView({
             <div className="mt-0.5 text-xl font-black text-slate-900">{households.length}</div>
           </div>
           <div className="rounded-2xl bg-amber-50 p-3 ring-1 ring-amber-100">
-            <div className="text-[11px] font-bold text-amber-800">Due ≤ 5 Days</div>
+            <div className="text-[11px] font-bold text-amber-800">Due &le; 5 Days</div>
             <div className="mt-0.5 text-xl font-black text-amber-950">{dueSoonCount}</div>
           </div>
           <div className="rounded-2xl bg-emerald-50 p-3 ring-1 ring-emerald-100">
@@ -236,7 +236,7 @@ export function HealthWorkerView({
                     <div className="text-sm font-extrabold text-slate-900">
                       {hh.head_name}{' '}
                       <span className="ml-1 rounded-full bg-[#c8f547] px-2.5 py-0.5 text-[10px] font-extrabold text-slate-950">
-                        {hh.village_name} • {hh.zone}
+                        {hh.village_name} &bull; {hh.zone}
                       </span>
                     </div>
                     <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600">
@@ -279,7 +279,7 @@ export function HealthWorkerView({
 
                           {activeOrder ? (
                             <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
-                              {activeOrder.package_code} • {t.statuses[activeOrder.status]}
+                              {activeOrder.package_code} &bull; {t.statuses[activeOrder.status]}
                             </span>
                           ) : (
                             <button
@@ -294,7 +294,7 @@ export function HealthWorkerView({
                                     rxPhotoUrl
                                   );
                                   setFeedback(
-                                    `Assisted refill placed for ${hh.head_name} (${med.medicine_name} → ${res.order.package_code}).`
+                                    `Assisted refill placed for ${hh.head_name} (${med.medicine_name} -> ${res.order.package_code}).`
                                   );
                                 } finally {
                                   setBusyKey(null);
@@ -347,7 +347,7 @@ export function HealthWorkerView({
             <div className="mt-4 space-y-2.5">
               {regionalDemand.length === 0 ? (
                 <p className="rounded-2xl bg-white/5 p-3 text-xs text-slate-400">
-                  No urgent supply demand queued across Zones 1–3.
+                  No urgent supply demand queued across Zones 1-3.
                 </p>
               ) : (
                 regionalDemand.map((group) => (

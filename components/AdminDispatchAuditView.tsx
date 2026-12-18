@@ -29,6 +29,7 @@ import {
   batchPackedOrdersByVillage,
   rankRoutesForVillage,
 } from '@/lib/routeMatch';
+import { sanitizeDisplayText } from '@/lib/sanitizeText';
 import type { TranslationPack } from '@/lib/translations';
 import type {
   CustodyLogRow,
@@ -176,7 +177,7 @@ export function AdminDispatchAuditView({
       if (triggered.length > 0) {
         setClockNotice(
           `+1 Day advanced across all residents. Auto-refill triggered for: ${triggered
-            .map((x) => `${x.residentName} (${x.medicineName} → ${x.order.package_code})`)
+            .map((x) => `${x.residentName} (${x.medicineName} -> ${x.order.package_code})`)
             .join(', ')}.`
         );
       } else {
@@ -332,7 +333,7 @@ export function AdminDispatchAuditView({
             <div className="rounded-2xl bg-emerald-50 p-3 ring-1 ring-emerald-200/80">
               <div className="text-[11px] font-semibold text-emerald-800">Chain Log</div>
               <div className="mt-0.5 text-xl font-black text-emerald-800">
-                {custodyLogs.length} {chainReport.isValid ? '✓' : '⚠'}
+                {custodyLogs.length} {chainReport.isValid ? '\u2713' : '!'}
               </div>
             </div>
           </div>
@@ -353,7 +354,7 @@ export function AdminDispatchAuditView({
             <div className="flex items-center justify-between rounded-2xl bg-white/10 p-3">
               <div>
                 <div className="text-xs font-bold">Generic Rx Savings</div>
-                <div className="text-[10px] text-slate-300">Metformin • $45 → $9</div>
+                <div className="text-[10px] text-slate-300">Metformin &bull; $45 &rarr; $9</div>
               </div>
               <span className="rounded-full bg-emerald-400/20 px-2 py-0.5 text-[11px] font-extrabold text-emerald-300">
                 -80%
@@ -441,7 +442,7 @@ export function AdminDispatchAuditView({
             <div className="mt-0.5 flex items-center gap-1.5 text-2xl font-black text-[#c8f547]">
               {chainReport.totalRecords}
               <span className="text-xs font-bold text-white">
-                {chainReport.isValid ? '✓' : '⚠'}
+                {chainReport.isValid ? '\u2713' : '!'}
               </span>
             </div>
           </div>
@@ -482,10 +483,10 @@ export function AdminDispatchAuditView({
                         {t.admin.batchReadyLabel}
                       </span>
                       <div className="text-sm font-extrabold text-slate-900">
-                        {batch.batchId} • {batch.villageName}
+                        {batch.batchId} &bull; {batch.villageName}
                       </div>
                       <p className="mt-0.5 text-xs text-slate-700">
-                        {batch.packageCount} package(s) × ${unitFee.toFixed(2)} ={' '}
+                        {batch.packageCount} package(s) &times; ${unitFee.toFixed(2)} ={' '}
                         <strong className="text-teal-900">
                           ${(batch.packageCount * unitFee).toFixed(2)} batch payout
                         </strong>{' '}
@@ -566,7 +567,7 @@ export function AdminDispatchAuditView({
                     </div>
                   </td>
                   <td className="px-3 py-2.5 text-[11px] text-slate-600">
-                    {ranked.route.origin_location} → {ranked.route.village_name}
+                    {ranked.route.origin_location} &rarr; {ranked.route.village_name}
                   </td>
                   <td className="px-3 py-2.5 font-medium">{ranked.route.eta_hours}h</td>
                   <td className="px-3 py-2.5 font-medium">
@@ -632,7 +633,7 @@ export function AdminDispatchAuditView({
                       {batch.isFallbackCourier ? (
                         <span className="inline-flex items-center gap-1 text-indigo-800">
                           <Truck className="h-3.5 w-3.5" />
-                          FALLBACK_COURIER • Express Courier / Clinic Buffer Stock Activated
+                          FALLBACK_COURIER &bull; Express Courier / Clinic Buffer Stock Activated
                         </span>
                       ) : (
                         <span>
@@ -644,7 +645,7 @@ export function AdminDispatchAuditView({
                       )}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-600">
-                      Packages: {batch.orders.map((o) => o.package_code).join(', ')} • Total
+                      Packages: {batch.orders.map((o) => o.package_code).join(', ')} &bull; Total
                       Fee: <strong>${batch.totalFeeUsd.toFixed(2)}</strong>
                     </p>
                   </div>
@@ -698,7 +699,7 @@ export function AdminDispatchAuditView({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono font-extrabold text-slate-900">
-                  {ord.package_code} • {ord.medicine_name}
+                  {ord.package_code} &bull; {ord.medicine_name}
                 </span>
                 <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200">
                   {t.statuses[ord.status]}
@@ -744,7 +745,7 @@ export function AdminDispatchAuditView({
                     type="button"
                     onClick={() =>
                       setPreviewPhoto({
-                        title: `${ord.package_code} — Patient Prescription (Rx)`,
+                        title: `${ord.package_code} \u2014 Patient Prescription (Rx)`,
                         url: ord.rx_photo_url!,
                       })
                     }
@@ -759,7 +760,7 @@ export function AdminDispatchAuditView({
                     type="button"
                     onClick={() =>
                       setPreviewPhoto({
-                        title: `${ord.package_code} — Pharmacy Sealed Bag Photo`,
+                        title: `${ord.package_code} \u2014 Pharmacy Sealed Bag Photo`,
                         url: ord.sealed_photo_url!,
                       })
                     }
@@ -774,7 +775,7 @@ export function AdminDispatchAuditView({
                     type="button"
                     onClick={() =>
                       setPreviewPhoto({
-                        title: `${ord.package_code} — Missing Item / Damage Photo`,
+                        title: `${ord.package_code} \u2014 Missing Item / Damage Photo`,
                         url: ord.issue_photo_url!,
                       })
                     }
@@ -880,7 +881,7 @@ export function AdminDispatchAuditView({
                         type="button"
                         onClick={() =>
                           setPreviewPhoto({
-                            title: `${block.log.package_code} — Rx Photo`,
+                            title: `${block.log.package_code} \u2014 Rx Photo`,
                             url: linkedOrder.rx_photo_url!,
                           })
                         }
@@ -894,7 +895,7 @@ export function AdminDispatchAuditView({
                         type="button"
                         onClick={() =>
                           setPreviewPhoto({
-                            title: `${block.log.package_code} — Sealed Bag Photo`,
+                            title: `${block.log.package_code} \u2014 Sealed Bag Photo`,
                             url: linkedOrder.sealed_photo_url!,
                           })
                         }
@@ -908,7 +909,7 @@ export function AdminDispatchAuditView({
                         type="button"
                         onClick={() =>
                           setPreviewPhoto({
-                            title: `${block.log.package_code} — Issue Photo`,
+                            title: `${block.log.package_code} \u2014 Issue Photo`,
                             url: linkedOrder.issue_photo_url!,
                           })
                         }
@@ -940,7 +941,7 @@ export function AdminDispatchAuditView({
                 </div>
 
                 <div className="mt-1.5 text-[11px] text-slate-700">
-                  <strong>Actor:</strong> {block.log.actor_role} •{' '}
+                  <strong>Actor:</strong> {sanitizeDisplayText(block.log.actor_role)} &bull;{' '}
                   <span className="font-mono text-slate-500">{block.log.timestamp}</span>
                 </div>
 
@@ -959,7 +960,7 @@ export function AdminDispatchAuditView({
                   </div>
                   {!block.status.startsWith('VALID') && (
                     <div className="mt-1 font-sans font-bold text-rose-700">
-                      ⚠ {block.reason}
+                      ! {block.reason}
                     </div>
                   )}
                 </div>

@@ -7,9 +7,9 @@ export const VILLAGE_ZONE_MAP: Record<string, string> = {
 };
 
 export const VILLAGE_LANDMARK_MAP: Record<string, string> = {
-  'Pine Valley': 'Pine Valley • Zone 1 — Near Community Well',
-  Oakridge: 'Oakridge • Zone 2 — Old Mill Bus Stop',
-  Riverbend: 'Riverbend • Zone 3 — Valley Clinic Gate',
+  'Pine Valley': 'Pine Valley \u2022 Zone 1 - Near Community Well',
+  Oakridge: 'Oakridge \u2022 Zone 2 - Old Mill Bus Stop',
+  Riverbend: 'Riverbend \u2022 Zone 3 - Valley Clinic Gate',
 };
 
 export function getLandmarkPin(villageName?: string | null, zone?: string | null): string {
@@ -18,7 +18,7 @@ export function getLandmarkPin(villageName?: string | null, zone?: string | null
   }
   const v = villageName || 'Pine Valley';
   const z = zone || VILLAGE_ZONE_MAP[v] || 'Zone 1';
-  return `${v} • ${z} — Rural Drop-Off Landmark`;
+  return `${v} \u2022 ${z} - Rural Drop-Off Landmark`;
 }
 
 export const VILLAGES = ['Pine Valley', 'Oakridge', 'Riverbend'] as const;

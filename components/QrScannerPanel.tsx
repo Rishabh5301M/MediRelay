@@ -10,7 +10,7 @@ const DynamicQrScanner = dynamic(
     ssr: false,
     loading: () => (
       <div className="flex h-48 items-center justify-center rounded-xl bg-slate-900 text-xs text-slate-300">
-        Initializing camera scanner…
+        Initializing camera scanner...
       </div>
     ),
   }

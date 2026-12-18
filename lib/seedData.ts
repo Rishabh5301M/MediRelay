@@ -1,4 +1,4 @@
-import { computeCustodyHash, GENESIS_HASH } from './custodyHash';
+import { createChainedCustodyLog } from './custodyHash';
 import type {
   CustodyLogRow,
   HouseholdMedicineRecord,
@@ -327,7 +327,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Pine Valley • Zone 1 — Near Community Well',
+    landmark_pin: 'Pine Valley \u2022 Zone 1 \u2014 Near Community Well',
     packed_photo_timestamp: null,
     created_at: '2026-12-16T06:15:00.000Z',
   },
@@ -357,7 +357,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Riverbend • Zone 3 — Valley Clinic Gate',
+    landmark_pin: 'Riverbend \u2022 Zone 3 \u2014 Valley Clinic Gate',
     packed_photo_timestamp: null,
     created_at: '2026-12-16T06:25:00.000Z',
   },
@@ -389,7 +389,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Oakridge • Zone 2 — Old Mill Bus Stop',
+    landmark_pin: 'Oakridge \u2022 Zone 2 \u2014 Old Mill Bus Stop',
     packed_photo_timestamp: '2026-12-16T07:05:00.000Z',
     created_at: '2026-12-16T06:40:00.000Z',
   },
@@ -419,7 +419,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Pine Valley • Zone 1 — Near Community Well',
+    landmark_pin: 'Pine Valley \u2022 Zone 1 \u2014 Near Community Well',
     packed_photo_timestamp: '2026-12-16T07:10:00.000Z',
     created_at: '2026-12-16T06:45:00.000Z',
   },
@@ -451,7 +451,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Riverbend • Zone 3 — Valley Clinic Gate',
+    landmark_pin: 'Riverbend \u2022 Zone 3 \u2014 Valley Clinic Gate',
     packed_photo_timestamp: '2026-12-16T07:15:00.000Z',
     created_at: '2026-12-16T06:50:00.000Z',
   },
@@ -481,12 +481,12 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Oakridge • Zone 2 — Old Mill Bus Stop',
+    landmark_pin: 'Oakridge \u2022 Zone 2 \u2014 Old Mill Bus Stop',
     packed_photo_timestamp: '2026-12-16T07:20:00.000Z',
     created_at: '2026-12-16T06:55:00.000Z',
   },
 
-  // --- 2x PICKED_UP (In Transit — ETA + Mark Arrived + Live Chat) ---
+  // --- 2x PICKED_UP (In Transit \u2014 ETA + Mark Arrived + Live Chat) ---
   {
     id: SEED_IDS.orders.o107,
     package_code: 'PKG-107',
@@ -513,7 +513,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Pine Valley • Zone 1 — Near Community Well',
+    landmark_pin: 'Pine Valley \u2022 Zone 1 \u2014 Near Community Well',
     packed_photo_timestamp: '2026-12-16T07:25:00.000Z',
     created_at: '2026-12-16T07:00:00.000Z',
   },
@@ -543,12 +543,12 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Riverbend • Zone 3 — Valley Clinic Gate',
+    landmark_pin: 'Riverbend \u2022 Zone 3 \u2014 Valley Clinic Gate',
     packed_photo_timestamp: '2026-12-16T07:30:00.000Z',
     created_at: '2026-12-16T07:05:00.000Z',
   },
 
-  // --- 2x ARRIVED (At Doorstep — Wait-Penalty Protection, OTP Entry, Alternate Handover) ---
+  // --- 2x ARRIVED (At Doorstep \u2014 Wait-Penalty Protection, OTP Entry, Alternate Handover) ---
   {
     id: SEED_IDS.orders.o109,
     package_code: 'PKG-109',
@@ -575,7 +575,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Pine Valley • Zone 1 — Near Community Well',
+    landmark_pin: 'Pine Valley \u2022 Zone 1 \u2014 Near Community Well',
     packed_photo_timestamp: '2026-12-16T07:35:00.000Z',
     created_at: '2026-12-16T07:10:00.000Z',
   },
@@ -605,7 +605,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Oakridge • Zone 2 — Old Mill Bus Stop',
+    landmark_pin: 'Oakridge \u2022 Zone 2 \u2014 Old Mill Bus Stop',
     packed_photo_timestamp: '2026-12-16T07:40:00.000Z',
     created_at: '2026-12-16T07:15:00.000Z',
   },
@@ -637,7 +637,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: 5,
     receiver_punctual: true,
     handover_mode: 'Receiver OTP',
-    landmark_pin: 'Oakridge • Zone 2 — Old Mill Bus Stop',
+    landmark_pin: 'Oakridge \u2022 Zone 2 \u2014 Old Mill Bus Stop',
     packed_photo_timestamp: '2026-12-16T05:10:00.000Z',
     created_at: '2026-12-16T05:00:00.000Z',
   },
@@ -667,7 +667,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: false,
     handover_mode: 'Nominated Alternate (Approved OTP)',
-    landmark_pin: 'Pine Valley • Zone 1 — Near Community Well',
+    landmark_pin: 'Pine Valley \u2022 Zone 1 \u2014 Near Community Well',
     packed_photo_timestamp: '2026-12-16T05:30:00.000Z',
     created_at: '2026-12-16T05:20:00.000Z',
   },
@@ -699,7 +699,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: 'Partial Handover',
-    landmark_pin: 'Pine Valley • Zone 1 — Near Community Well',
+    landmark_pin: 'Pine Valley \u2022 Zone 1 \u2014 Near Community Well',
     packed_photo_timestamp: '2026-12-16T05:05:00.000Z',
     created_at: '2026-12-16T04:50:00.000Z',
   },
@@ -729,7 +729,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: 'Partial Handover',
-    landmark_pin: 'Riverbend • Zone 3 — Valley Clinic Gate',
+    landmark_pin: 'Riverbend \u2022 Zone 3 \u2014 Valley Clinic Gate',
     packed_photo_timestamp: '2026-12-16T05:15:00.000Z',
     created_at: '2026-12-16T04:55:00.000Z',
   },
@@ -761,7 +761,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Pine Valley • Zone 1 — Near Community Well',
+    landmark_pin: 'Pine Valley \u2022 Zone 1 \u2014 Near Community Well',
     packed_photo_timestamp: null,
     created_at: '2026-12-16T04:30:00.000Z',
   },
@@ -791,7 +791,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Oakridge • Zone 2 — Old Mill Bus Stop',
+    landmark_pin: 'Oakridge \u2022 Zone 2 \u2014 Old Mill Bus Stop',
     packed_photo_timestamp: null,
     created_at: '2026-12-16T04:35:00.000Z',
   },
@@ -823,7 +823,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Oakridge • Zone 2 — Old Mill Bus Stop',
+    landmark_pin: 'Oakridge \u2022 Zone 2 \u2014 Old Mill Bus Stop',
     packed_photo_timestamp: '2026-12-16T04:40:00.000Z',
     created_at: '2026-12-16T04:20:00.000Z',
   },
@@ -853,7 +853,7 @@ export const SEED_ORDERS: OrderRecord[] = [
     carrier_rating: null,
     receiver_punctual: null,
     handover_mode: null,
-    landmark_pin: 'Riverbend • Zone 3 — Valley Clinic Gate',
+    landmark_pin: 'Riverbend \u2022 Zone 3 \u2014 Valley Clinic Gate',
     packed_photo_timestamp: '2026-12-16T04:45:00.000Z',
     created_at: '2026-12-16T04:25:00.000Z',
   },
@@ -930,7 +930,7 @@ export async function buildSeedCustodyLogs(): Promise<CustodyLogRow[]> {
       order_id: SEED_IDS.orders.o111,
       package_code: 'PKG-111',
       event_type: 'DELIVERED',
-      actor_role: 'Handover Verified: Valley Dairy Van #14 → Resident (Zone 2)',
+      actor_role: 'Handover Verified: Valley Dairy Van #14 -> Resident (Zone 2)',
       timestamp: '2026-12-16T08:20:00.000Z',
       payload_json: JSON.stringify({
         qr_seal_verified: 'SEAL-MR-111-1C7E',
@@ -977,23 +977,19 @@ export async function buildSeedCustodyLogs(): Promise<CustodyLogRow[]> {
   ];
 
   const logs: CustodyLogRow[] = [];
-  let prevHash = GENESIS_HASH;
 
   for (const entry of rawEntries) {
-    const currHash = await computeCustodyHash({
-      prev_hash: prevHash,
-      order_id: entry.order_id,
-      event_type: entry.event_type,
-      actor_role: entry.actor_role,
+    const nextLog = await createChainedCustodyLog({
+      existingLogs: logs,
+      id: entry.id,
+      orderId: entry.order_id,
+      packageCode: entry.package_code,
+      eventType: entry.event_type,
+      actorRole: entry.actor_role,
       timestamp: entry.timestamp,
-      payload_json: entry.payload_json,
+      payloadJson: entry.payload_json,
     });
-    logs.push({
-      ...entry,
-      prev_hash: prevHash,
-      curr_hash: currHash,
-    });
-    prevHash = currHash;
+    logs.push(nextLog);
   }
 
   return logs;
@@ -1023,7 +1019,7 @@ export const SEED_ORDER_MESSAGES: OrderMessageRecord[] = [
     order_id: SEED_IDS.orders.o109,
     sender_role: 'carrier',
     sender_label: 'County Transit Bus #402',
-    body: 'At landmark now — waiting near Pine Valley Community Well.',
+    body: 'At landmark now - waiting near Pine Valley Community Well.',
     is_read: false,
     created_at: '2026-12-16T08:16:00.000Z',
   },
@@ -1032,7 +1028,7 @@ export const SEED_ORDER_MESSAGES: OrderMessageRecord[] = [
     order_id: SEED_IDS.orders.o108,
     sender_role: 'patient',
     sender_label: 'Priya Nair (Zone 3)',
-    body: 'Checking ETA — will meet you at Valley Clinic Gate.',
+    body: 'Checking ETA - will meet you at Valley Clinic Gate.',
     is_read: false,
     created_at: '2026-12-16T08:18:00.000Z',
   },

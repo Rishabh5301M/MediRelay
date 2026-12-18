@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { computeCustodyHash, GENESIS_HASH } from './custodyHash';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createChainedCustodyLog } from './custodyHash';
 import { getLandmarkPin, rankRoutesForVillage, VILLAGE_ZONE_MAP } from './routeMatch';
+import { sanitizeDisplayText, sanitizeNullableText } from './sanitizeText';
 import {
   buildSeedCustodyLogs,
   SEED_HOUSEHOLDS,
@@ -45,6 +46,57 @@ export function isTerminalOrderStatus(status: OrderStatus): boolean {
   );
 }
 
+function sanitizeHousehold(h: HouseholdRecord): HouseholdRecord {
+  return {
+    ...h,
+    village_name: sanitizeDisplayText(h.village_name),
+    zone: sanitizeDisplayText(h.zone),
+    head_name: sanitizeDisplayText(h.head_name),
+    phone: sanitizeDisplayText(h.phone),
+  };
+}
+
+function sanitizeMedicine(m: HouseholdMedicineRecord): HouseholdMedicineRecord {
+  return {
+    ...m,
+    medicine_name: sanitizeDisplayText(m.medicine_name),
+    condition: sanitizeDisplayText(m.condition),
+    prescription_id: sanitizeDisplayText(m.prescription_id),
+  };
+}
+
+function sanitizeRoute(r: RouteRecord): RouteRecord {
+  return {
+    ...r,
+    carrier_name: sanitizeDisplayText(r.carrier_name),
+    origin_location: sanitizeDisplayText(r.origin_location),
+    village_name: sanitizeDisplayText(r.village_name),
+  };
+}
+
+function sanitizeOrder(o: OrderRecord): OrderRecord {
+  return {
+    ...o,
+    package_code: sanitizeDisplayText(o.package_code),
+    zone: sanitizeDisplayText(o.zone),
+    medicine_name: sanitizeDisplayText(o.medicine_name),
+    batch_id: sanitizeNullableText(o.batch_id),
+    qr_seal_token: sanitizeNullableText(o.qr_seal_token),
+    issue_note: sanitizeNullableText(o.issue_note),
+    rejection_reason: sanitizeNullableText(o.rejection_reason),
+    handover_mode: sanitizeNullableText(o.handover_mode),
+    landmark_pin: sanitizeNullableText(o.landmark_pin),
+  };
+}
+
+function sanitizeMessage(m: OrderMessageRecord): OrderMessageRecord {
+  return {
+    ...m,
+    sender_label: sanitizeDisplayText(m.sender_label),
+    body: sanitizeDisplayText(m.body),
+  };
+}
+
 export function useDawaSaathiStore() {
   const [households, setHouseholds] = useState<HouseholdRecord[]>([]);
   const [medicines, setMedicines] = useState<HouseholdMedicineRecord[]>([]);
@@ -53,21 +105,28 @@ export function useDawaSaathiStore() {
   const [custodyLogs, setCustodyLogs] = useState<CustodyLogRow[]>([]);
   const [orderMessages, setOrderMessages] = useState<OrderMessageRecord[]>([]);
 
+  const custodyLogsRef = useRef<CustodyLogRow[]>([]);
+  useEffect(() => {
+    custodyLogsRef.current = custodyLogs;
+  }, [custodyLogs]);
+  const isFetchingRef = useRef(false);
+
   const [loading, setLoading] = useState(true);
   const [resetting, setResetting] = useState(false);
   const [isFallbackMode, setIsFallbackMode] = useState(false);
   const [messagesTableMissing, setMessagesTableMissing] = useState(false);
   const [dbMessage, setDbMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [recentPickupBanner, setRecentPickupBanner] = useState<string | null>(null);
 
   const loadLocalSeed = useCallback(async (reason?: string) => {
     const logs = await buildSeedCustodyLogs();
-    setHouseholds(SEED_HOUSEHOLDS);
-    setMedicines(SEED_MEDICINES);
-    setRoutes(SEED_ROUTES);
-    setOrders(SEED_ORDERS);
+    setHouseholds(SEED_HOUSEHOLDS.map(sanitizeHousehold));
+    setMedicines(SEED_MEDICINES.map(sanitizeMedicine));
+    setRoutes(SEED_ROUTES.map(sanitizeRoute));
+    setOrders(SEED_ORDERS.map(sanitizeOrder));
     setCustodyLogs(logs);
-    setOrderMessages(SEED_ORDER_MESSAGES);
+    setOrderMessages(SEED_ORDER_MESSAGES.map(sanitizeMessage));
     setIsFallbackMode(true);
     setMessagesTableMissing(false);
     setRecentPickupBanner(null);
@@ -75,7 +134,9 @@ export function useDawaSaathiStore() {
   }, []);
 
   const fetchAll = useCallback(
-    async (withSpinner = true) => {
+    async (withSpinner = true, options?: { silentOnError?: boolean }) => {
+      if (isFetchingRef.current && !withSpinner) return;
+      isFetchingRef.current = true;
       if (withSpinner) setLoading(true);
       try {
         const [hhRes, medRes, routeRes, ordRes, logRes, msgRes] = await Promise.all([
@@ -91,33 +152,40 @@ export function useDawaSaathiStore() {
           hhRes.error || medRes.error || routeRes.error || ordRes.error || logRes.error;
 
         if (firstError) {
-          await loadLocalSeed(firstError.message);
+          if (!options?.silentOnError) {
+            await loadLocalSeed(firstError.message);
+          }
           return;
         }
 
-        const hhData = (hhRes.data ?? []) as HouseholdRecord[];
+        const hhData = ((hhRes.data ?? []) as HouseholdRecord[]).map(sanitizeHousehold);
         if (hhData.length === 0) {
-          await loadLocalSeed('Supabase tables are empty. Click "Reset & Seed Demo Data" to populate.');
+          if (!options?.silentOnError) {
+            await loadLocalSeed('Supabase tables are empty. Click "Reset & Seed Demo Data" to populate.');
+          }
           return;
         }
 
         setHouseholds(hhData);
-        setMedicines((medRes.data ?? []) as HouseholdMedicineRecord[]);
-        setRoutes((routeRes.data ?? []) as RouteRecord[]);
-        setOrders((ordRes.data ?? []) as OrderRecord[]);
+        setMedicines(((medRes.data ?? []) as HouseholdMedicineRecord[]).map(sanitizeMedicine));
+        setRoutes(((routeRes.data ?? []) as RouteRecord[]).map(sanitizeRoute));
+        setOrders(((ordRes.data ?? []) as OrderRecord[]).map(sanitizeOrder));
         setCustodyLogs((logRes.data ?? []) as CustodyLogRow[]);
         if (msgRes.error) {
           setMessagesTableMissing(true);
-          setOrderMessages(SEED_ORDER_MESSAGES);
+          setOrderMessages(SEED_ORDER_MESSAGES.map(sanitizeMessage));
         } else {
           setMessagesTableMissing(false);
-          setOrderMessages((msgRes.data ?? []) as OrderMessageRecord[]);
+          setOrderMessages(((msgRes.data ?? []) as OrderMessageRecord[]).map(sanitizeMessage));
         }
         setIsFallbackMode(false);
         setDbMessage(null);
       } catch (err) {
-        await loadLocalSeed(err instanceof Error ? err.message : 'Supabase unreachable');
+        if (!options?.silentOnError) {
+          await loadLocalSeed(err instanceof Error ? err.message : 'Supabase unreachable');
+        }
       } finally {
+        isFetchingRef.current = false;
         setLoading(false);
       }
     },
@@ -136,23 +204,38 @@ export function useDawaSaathiStore() {
     };
   }, [fetchAll]);
 
-  // Supabase Free Tier Realtime subscription + gentle polling fallback for order_messages
+  // Cross-tab Supabase Realtime (orders, custody_logs, order_messages) + 3s poll + focus/visibility refetch
   useEffect(() => {
-    if (isFallbackMode || messagesTableMissing) return;
+    if (isFallbackMode) return;
 
     const channel = supabase
-      .channel('medirelay-order-messages')
+      .channel('medirelay-live-sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'orders' },
+        () => {
+          void fetchAll(false, { silentOnError: true });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'custody_logs' },
+        () => {
+          void fetchAll(false, { silentOnError: true });
+        }
+      )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'order_messages' },
         (payload) => {
+          if (messagesTableMissing) return;
           if (payload.eventType === 'INSERT') {
-            const row = payload.new as OrderMessageRecord;
+            const row = sanitizeMessage(payload.new as OrderMessageRecord);
             setOrderMessages((prev) =>
               prev.some((m) => m.id === row.id) ? prev : [...prev, row]
             );
           } else if (payload.eventType === 'UPDATE') {
-            const row = payload.new as OrderMessageRecord;
+            const row = sanitizeMessage(payload.new as OrderMessageRecord);
             setOrderMessages((prev) =>
               prev.map((m) => (m.id === row.id ? row : m))
             );
@@ -161,21 +244,29 @@ export function useDawaSaathiStore() {
       )
       .subscribe();
 
-    const pollInterval = setInterval(async () => {
-      const { data, error } = await supabase
-        .from('order_messages')
-        .select('*')
-        .order('created_at', { ascending: true });
-      if (!error && data) {
-        setOrderMessages(data as OrderMessageRecord[]);
+    const pollInterval = setInterval(() => {
+      void fetchAll(false, { silentOnError: true });
+    }, 3000);
+
+    const handleFocus = () => {
+      void fetchAll(false, { silentOnError: true });
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchAll(false, { silentOnError: true });
       }
-    }, 6000);
+    };
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       clearInterval(pollInterval);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       void supabase.removeChannel(channel);
     };
-  }, [isFallbackMode, messagesTableMissing]);
+  }, [fetchAll, isFallbackMode, messagesTableMissing]);
 
   const appendCustodyLog = useCallback(
     async (params: {
@@ -187,37 +278,33 @@ export function useDawaSaathiStore() {
       currentLogs: CustodyLogRow[];
       useFallback: boolean;
     }): Promise<CustodyLogRow> => {
-      const sorted = [...params.currentLogs].sort((a, b) =>
-        a.timestamp.localeCompare(b.timestamp)
-      );
-      const prevHash = sorted.length > 0 ? sorted[sorted.length - 1].curr_hash : GENESIS_HASH;
-      const timestamp = new Date().toISOString();
-      const payloadJson = JSON.stringify(params.payload);
-      const currHash = await computeCustodyHash({
-        prev_hash: prevHash,
-        order_id: params.orderId,
-        event_type: params.eventType,
-        actor_role: params.actorRole,
-        timestamp,
-        payload_json: payloadJson,
-      });
+      let tipSource: Array<Pick<CustodyLogRow, 'id' | 'timestamp' | 'curr_hash'>> =
+        params.currentLogs.length >= custodyLogsRef.current.length
+          ? params.currentLogs
+          : custodyLogsRef.current;
 
-      const newLog: CustodyLogRow = {
-        id: crypto.randomUUID(),
-        order_id: params.orderId,
-        package_code: params.packageCode,
-        event_type: params.eventType,
-        actor_role: params.actorRole,
-        timestamp,
-        payload_json: payloadJson,
-        prev_hash: prevHash,
-        curr_hash: currHash,
-      };
+      if (!params.useFallback) {
+        const { data, error } = await supabase
+          .from('custody_logs')
+          .select('id, timestamp, curr_hash');
+        if (!error && data) {
+          tipSource = data as Array<Pick<CustodyLogRow, 'id' | 'timestamp' | 'curr_hash'>>;
+        }
+      }
+
+      const newLog = await createChainedCustodyLog({
+        existingLogs: tipSource,
+        orderId: params.orderId,
+        packageCode: params.packageCode,
+        eventType: params.eventType,
+        actorRole: params.actorRole,
+        payloadJson: JSON.stringify(params.payload),
+      });
 
       if (!params.useFallback) {
         const { error } = await supabase.from('custody_logs').insert(newLog);
         if (error) {
-          console.error('Failed to insert custody_log:', error.message);
+          setActionError(`Audit log write failed: ${error.message}`);
         }
       }
 
@@ -228,20 +315,29 @@ export function useDawaSaathiStore() {
 
   /**
    * Safely updates an order in Supabase: tries full payload first, and if optional
-   * new columns are missing in an un-migrated schema, retries with core columns only.
+   * columns fail schema checks, retries with core columns only. Returns explicit error
+   * status so UI never fakes local success on DB failure.
    */
   const safeOrderUpdate = useCallback(
     async (
       orderId: string,
       coreFields: Record<string, unknown>,
       optionalFields?: Record<string, unknown>
-    ) => {
-      if (isFallbackMode) return;
+    ): Promise<{ ok: boolean; usedFallbackCore?: boolean; error?: string }> => {
+      if (isFallbackMode) return { ok: true };
       const combined = optionalFields ? { ...coreFields, ...optionalFields } : coreFields;
       const { error } = await supabase.from('orders').update(combined).eq('id', orderId);
-      if (error && optionalFields && Object.keys(coreFields).length > 0) {
-        await supabase.from('orders').update(coreFields).eq('id', orderId);
+      if (!error) return { ok: true };
+
+      if (optionalFields && Object.keys(coreFields).length > 0) {
+        const retry = await supabase.from('orders').update(coreFields).eq('id', orderId);
+        if (!retry.error) {
+          return { ok: true, usedFallbackCore: true };
+        }
+        return { ok: false, error: retry.error.message };
       }
+
+      return { ok: false, error: error.message };
     },
     [isFallbackMode]
   );
@@ -577,21 +673,28 @@ export function useDawaSaathiStore() {
    */
   const rejectOrder = useCallback(
     async (orderId: string, reason: string) => {
+      setActionError(null);
       const target = orders.find((o) => o.id === orderId);
       if (!target) return;
 
-      const updatedFields = {
+      const coreFields = {
         status: 'CANCELLED' as const,
-        rejection_reason: reason,
         escrow_status: 'REFUNDED' as const,
       };
+      const optionalFields = {
+        rejection_reason: reason,
+      };
 
-      if (!isFallbackMode) {
-        await supabase.from('orders').update(updatedFields).eq('id', orderId);
+      const res = await safeOrderUpdate(orderId, coreFields, optionalFields);
+      if (!res.ok) {
+        setActionError(`Could not reject order: ${res.error ?? 'Database update failed'}`);
+        return;
       }
 
       setOrders((prev) =>
-        prev.map((o) => (o.id === orderId ? { ...o, ...updatedFields } : o))
+        prev.map((o) =>
+          o.id === orderId ? { ...o, ...coreFields, ...optionalFields } : o
+        )
       );
 
       const log = await appendCustodyLog({
@@ -608,11 +711,12 @@ export function useDawaSaathiStore() {
       });
       setCustodyLogs((prev) => [...prev, log]);
     },
-    [appendCustodyLog, custodyLogs, isFallbackMode, orders]
+    [appendCustodyLog, custodyLogs, isFallbackMode, orders, safeOrderUpdate]
   );
 
   const packAndSealOrder = useCallback(
     async (orderId: string, photoDataUrl?: string | null) => {
+      setActionError(null);
       const target = orders.find((o) => o.id === orderId);
       if (!target) return;
 
@@ -632,8 +736,10 @@ export function useDawaSaathiStore() {
         packed_photo_timestamp: packedAt,
       };
 
-      if (!isFallbackMode) {
-        await supabase.from('orders').update(updatedFields).eq('id', orderId);
+      const res = await safeOrderUpdate(orderId, updatedFields);
+      if (!res.ok) {
+        setActionError(`Could not pack & seal order: ${res.error ?? 'Database update failed'}`);
+        return;
       }
 
       setOrders((prev) =>
@@ -656,7 +762,7 @@ export function useDawaSaathiStore() {
       });
       setCustodyLogs((prev) => [...prev, log]);
     },
-    [appendCustodyLog, custodyLogs, isFallbackMode, orders]
+    [appendCustodyLog, custodyLogs, isFallbackMode, orders, safeOrderUpdate]
   );
 
   const postCarrierTrip = useCallback(
@@ -902,6 +1008,7 @@ export function useDawaSaathiStore() {
    */
   const confirmCarrierPickup = useCallback(
     async (orderId: string, scannedToken: string) => {
+      setActionError(null);
       const target = orders.find((o) => o.id === orderId);
       if (!target || !target.qr_seal_token) return false;
       if (scannedToken !== target.qr_seal_token) return false;
@@ -910,8 +1017,10 @@ export function useDawaSaathiStore() {
         routes.find((r) => r.id === target.assigned_route_id)?.carrier_name ??
         'Verified Community Carrier';
 
-      if (!isFallbackMode) {
-        await supabase.from('orders').update({ status: 'PICKED_UP' }).eq('id', orderId);
+      const res = await safeOrderUpdate(orderId, { status: 'PICKED_UP' });
+      if (!res.ok) {
+        setActionError(`Could not confirm pickup: ${res.error ?? 'Database update failed'}`);
+        return false;
       }
 
       setOrders((prev) =>
@@ -936,7 +1045,7 @@ export function useDawaSaathiStore() {
       setCustodyLogs((prev) => [...prev, newLog]);
       return true;
     },
-    [appendCustodyLog, custodyLogs, isFallbackMode, orders, routes]
+    [appendCustodyLog, custodyLogs, isFallbackMode, orders, routes, safeOrderUpdate]
   );
 
   /**
@@ -944,6 +1053,7 @@ export function useDawaSaathiStore() {
    */
   const markCarrierArrived = useCallback(
     async (orderId: string) => {
+      setActionError(null);
       const target = orders.find((o) => o.id === orderId);
       if (!target) return;
 
@@ -952,11 +1062,14 @@ export function useDawaSaathiStore() {
         routes.find((r) => r.id === target.assigned_route_id)?.carrier_name ??
         'Verified Community Carrier';
 
-      if (!isFallbackMode) {
-        await supabase
-          .from('orders')
-          .update({ status: 'ARRIVED', arrived_at: arrivedAt })
-          .eq('id', orderId);
+      const res = await safeOrderUpdate(
+        orderId,
+        { status: 'ARRIVED' },
+        { arrived_at: arrivedAt }
+      );
+      if (!res.ok) {
+        setActionError(`Could not mark arrival: ${res.error ?? 'Database update failed'}`);
+        return;
       }
 
       setOrders((prev) =>
@@ -979,7 +1092,7 @@ export function useDawaSaathiStore() {
       });
       setCustodyLogs((prev) => [...prev, newLog]);
     },
-    [appendCustodyLog, custodyLogs, isFallbackMode, orders, routes]
+    [appendCustodyLog, custodyLogs, isFallbackMode, orders, routes, safeOrderUpdate]
   );
 
   /**
@@ -997,6 +1110,7 @@ export function useDawaSaathiStore() {
    */
   const verifyTwoKeyHandover = useCallback(
     async (orderId: string, scannedToken: string, enteredOtp: string) => {
+      setActionError(null);
       const target = orders.find((o) => o.id === orderId);
       if (!target) return { ok: false, reason: 'Order not found.' };
       if (!target.delivery_otp || enteredOtp.trim() !== target.delivery_otp) {
@@ -1004,11 +1118,16 @@ export function useDawaSaathiStore() {
       }
 
       const deliveredAt = new Date().toISOString();
-      await safeOrderUpdate(
+      const updateRes = await safeOrderUpdate(
         orderId,
         { status: 'DELIVERED', escrow_status: 'RELEASED' },
         { delivered_at: deliveredAt, handover_mode: 'Receiver OTP' }
       );
+      if (!updateRes.ok) {
+        const msg = `Could not complete delivery in database: ${updateRes.error ?? 'Unknown error'}`;
+        setActionError(msg);
+        return { ok: false, reason: msg };
+      }
 
       if (!isFallbackMode) {
         await supabase
@@ -1047,7 +1166,7 @@ export function useDawaSaathiStore() {
         orderId: target.id,
         packageCode: target.package_code,
         eventType: 'DELIVERED',
-        actorRole: `Handover Verified: ${carrier} → Resident (${target.zone})`,
+        actorRole: `Handover Verified: ${carrier} -> Resident (${target.zone})`,
         payload: {
           qr_seal_verified: scannedToken,
           otp_verified: true,
@@ -1071,15 +1190,20 @@ export function useDawaSaathiStore() {
       orderId: string,
       handoverMode: 'Nominated Alternate (Approved OTP)' | 'Local Health Worker Buffer Point'
     ) => {
+      setActionError(null);
       const target = orders.find((o) => o.id === orderId);
       if (!target) return;
 
       const deliveredAt = new Date().toISOString();
-      await safeOrderUpdate(
+      const updateRes = await safeOrderUpdate(
         orderId,
         { status: 'DELIVERED', escrow_status: 'RELEASED' },
         { delivered_at: deliveredAt, handover_mode: handoverMode }
       );
+      if (!updateRes.ok) {
+        setActionError(`Could not record alternate handover: ${updateRes.error ?? 'Database error'}`);
+        return;
+      }
 
       if (!isFallbackMode) {
         await supabase
@@ -1118,7 +1242,7 @@ export function useDawaSaathiStore() {
         orderId: target.id,
         packageCode: target.package_code,
         eventType: 'DELIVERED',
-        actorRole: `Alternate Handover: ${carrier} → ${handoverMode} (${target.zone})`,
+        actorRole: `Alternate Handover: ${carrier} -> ${handoverMode} (${target.zone})`,
         payload: {
           handover_mode: handoverMode,
           escrow_released_usd: target.fee_usd,
@@ -1199,15 +1323,24 @@ export function useDawaSaathiStore() {
       const target = orders.find((o) => o.id === orderId);
       if (!target) return;
 
-      const updatedFields = {
+      setActionError(null);
+      const coreFields = {
         status: 'DELIVERED_WITH_ISSUE' as const,
-        issue_photo_url: issuePhotoUrl || '/sealed-pack-sample.svg',
-        issue_note: issueNote.trim() || 'Missing strip reported at handover',
         escrow_status: 'HELD' as const,
       };
+      const optionalFields = {
+        issue_photo_url: issuePhotoUrl || '/sealed-pack-sample.svg',
+        issue_note: issueNote.trim() || 'Missing strip reported at handover',
+      };
+      const updatedFields = { ...coreFields, ...optionalFields };
+
+      const res = await safeOrderUpdate(orderId, coreFields, optionalFields);
+      if (!res.ok) {
+        setActionError(`Could not report missing item: ${res.error ?? 'Database error'}`);
+        return;
+      }
 
       if (!isFallbackMode) {
-        await supabase.from('orders').update(updatedFields).eq('id', orderId);
         await supabase
           .from('household_medicines')
           .update({ days_left: 30 })
@@ -1241,7 +1374,7 @@ export function useDawaSaathiStore() {
       });
       setCustodyLogs((prev) => [...prev, newLog]);
     },
-    [appendCustodyLog, custodyLogs, isFallbackMode, orders]
+    [appendCustodyLog, custodyLogs, isFallbackMode, orders, safeOrderUpdate]
   );
 
   const reportDamagedSeal = useCallback(
@@ -1249,15 +1382,21 @@ export function useDawaSaathiStore() {
       const target = orders.find((o) => o.id === orderId);
       if (!target) return;
 
-      const updatedFields = {
+      setActionError(null);
+      const coreFields = {
         status: 'DAMAGED_REFUNDED' as const,
         escrow_status: 'REFUNDED' as const,
+      };
+      const optionalFields = {
         issue_photo_url: issuePhotoUrl ?? target.issue_photo_url ?? '/sealed-pack-sample.svg',
         issue_note: 'Damaged tamper seal reported by receiver',
       };
+      const updatedFields = { ...coreFields, ...optionalFields };
 
-      if (!isFallbackMode) {
-        await supabase.from('orders').update(updatedFields).eq('id', orderId);
+      const res = await safeOrderUpdate(orderId, coreFields, optionalFields);
+      if (!res.ok) {
+        setActionError(`Could not report damaged seal: ${res.error ?? 'Database error'}`);
+        return;
       }
 
       setOrders((prev) =>
@@ -1279,7 +1418,7 @@ export function useDawaSaathiStore() {
       });
       setCustodyLogs((prev) => [...prev, newLog]);
     },
-    [appendCustodyLog, custodyLogs, households, isFallbackMode, orders]
+    [appendCustodyLog, custodyLogs, households, isFallbackMode, orders, safeOrderUpdate]
   );
 
   const simulateRecordTampering = useCallback(async () => {
@@ -1386,6 +1525,8 @@ export function useDawaSaathiStore() {
     isFallbackMode,
     messagesTableMissing,
     dbMessage,
+    actionError,
+    dismissActionError: () => setActionError(null),
     recentPickupBanner,
     dismissPickupBanner: () => setRecentPickupBanner(null),
     fetchAll,

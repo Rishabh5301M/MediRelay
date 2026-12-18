@@ -85,13 +85,13 @@ export function OrderChatModal({
             <div className="flex items-center gap-2">
               <MessageSquare className="h-4 w-4 text-[#c8f547]" />
               <h3 className="truncate text-sm font-extrabold">
-                Live Order Chat • {order.package_code}
+                Live Order Chat &bull; {order.package_code}
               </h3>
             </div>
             <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-300">
               <Shield className="h-3 w-3 text-[#c8f547]" />
               {viewerRole === 'carrier'
-                ? `Blind Privacy: Resident • ${order.zone}`
+                ? `Blind Privacy: Resident \u2022 ${order.zone}`
                 : `Connected as ${viewerLabel}`}
             </p>
           </div>
@@ -118,7 +118,7 @@ export function OrderChatModal({
               // Blind Privacy enforcement: Carrier NEVER sees patient's real name
               const displaySender =
                 viewerRole === 'carrier' && msg.sender_role === 'patient'
-                  ? `Resident • ${order.zone}`
+                  ? `Resident \u2022 ${order.zone}`
                   : msg.sender_label;
 
               if (isSystem) {
@@ -182,7 +182,7 @@ export function OrderChatModal({
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="Type a message…"
+              placeholder="Type a message..."
               className="flex-1 rounded-full border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
             />
             <button

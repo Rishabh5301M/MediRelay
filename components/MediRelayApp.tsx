@@ -673,7 +673,7 @@ export function MediRelayApp() {
                 <section className="bento-card overflow-hidden p-6 sm:p-7">
                   <div className="text-center">
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-3 py-1 text-[11px] font-bold text-teal-800 ring-1 ring-teal-200">
-                      Pine Valley • Oakridge • Riverbend
+                      Pine Valley &bull; Oakridge &bull; Riverbend
                     </span>
                     <h2 className="mt-3 text-2xl font-extrabold tracking-tight text-slate-900">
                       Welcome to {t.appName}
@@ -883,10 +883,10 @@ export function MediRelayApp() {
                       <span>Back to Sign In</span>
                     </button>
                     <h3 className="text-lg font-extrabold">
-                      Judge Demo Access — Role Sign-In &amp; Onboarding
+                      Judge Demo Access &mdash; Role Sign-In &amp; Onboarding
                     </h3>
                     <p className="text-xs text-teal-100">
-                      Select any stakeholder workspace below — all data syncs across portals in real time.
+                      Select any stakeholder workspace below &mdash; all data syncs across portals in real time.
                     </p>
                   </div>
                   <span className="rounded-full bg-[#c8f547] px-3 py-1 text-[11px] font-extrabold text-slate-950">
@@ -896,7 +896,7 @@ export function MediRelayApp() {
 
                 {store.loading ? (
                   <div className="bento-card p-8 text-center text-sm font-medium text-slate-500">
-                    Loading MediRelay workspaces…
+                    Loading MediRelay workspaces...
                   </div>
                 ) : (
                   <div className="space-y-3.5">
@@ -1138,7 +1138,7 @@ export function MediRelayApp() {
                               </select>
                               <div className="flex items-center justify-between gap-2 sm:col-span-2">
                                 <span className="text-[11px] font-semibold text-emerald-700">
-                                  ✓ Gov ID Verification Ready
+                                  &#10003; Gov ID Verification Ready
                                 </span>
                                 <button
                                   type="submit"
@@ -1384,6 +1384,23 @@ export function MediRelayApp() {
                 </div>
               )}
 
+              {store.actionError && (
+                <div className="flex items-center justify-between gap-2 rounded-2xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-950 shadow-xs">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-rose-700" />
+                    <span>{store.actionError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={store.dismissActionError}
+                    className="rounded-full p-1 text-rose-700 hover:bg-rose-100"
+                    aria-label="Dismiss error"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
               {store.isFallbackMode && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 shadow-xs print:hidden">
                   <div className="flex items-start gap-2">
@@ -1529,7 +1546,7 @@ export function MediRelayApp() {
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-teal-700" />
             <span>
-              MediRelay • {store.isFallbackMode ? 'Local Demo Mode' : 'Supabase Live Sync'}
+              MediRelay &bull; {store.isFallbackMode ? 'Local Demo Mode' : 'Supabase Live Sync'}
             </span>
           </div>
 

@@ -206,22 +206,22 @@ export function PatientPortalView({
       const medName = lowestMed?.medicine_name ?? 'Amlodipine 5mg';
       const res = await onRequestRefill(resident.id, medName, rxPhotoUrl);
       const voice = t.patient.ivrVoiceRefill(medName);
-      setIvrLog(`Key 1 → ${voice} (${res.order.package_code})`);
+      setIvrLog(`Key 1 -> ${voice} (${res.order.package_code})`);
       speakText(voice, t.speechLang);
     } else if (key === '2') {
       const latest = myOrders[0];
       const code = latest?.package_code ?? 'PKG-101';
       const statusLabel = latest ? t.statuses[latest.status] : t.statuses.REFILL_REQUESTED;
       const voice = t.patient.ivrVoiceStatus(code, statusLabel);
-      setIvrLog(`Key 2 → ${voice}`);
+      setIvrLog(`Key 2 -> ${voice}`);
       speakText(voice, t.speechLang);
     } else if (key === '9') {
       const voice = t.patient.ivrVoiceEmergency;
-      setIvrLog(`Key 9 → ${voice}`);
+      setIvrLog(`Key 9 -> ${voice}`);
       speakText(voice, t.speechLang);
       onOpenEmergency();
     } else {
-      setIvrLog(`Key ${key} pressed — use 1 (Refill), 2 (Status), or 9 (911 Emergency).`);
+      setIvrLog(`Key ${key} pressed \u2014 use 1 (Refill), 2 (Status), or 9 (911 Emergency).`);
     }
   };
 
@@ -241,7 +241,7 @@ export function PatientPortalView({
                   Order {ord.package_code} ({ord.medicine_name}) Rejected by Pharmacy
                 </div>
                 <div className="mt-0.5 text-rose-800">
-                  Reason: <strong>{ord.rejection_reason ?? 'Invalid Prescription'}</strong> •
+                  Reason: <strong>{ord.rejection_reason ?? 'Invalid Prescription'}</strong> &bull;
                   Escrow refunded. Please upload a valid Rx and request again.
                 </div>
               </div>
@@ -259,7 +259,7 @@ export function PatientPortalView({
             </h2>
             <p className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-slate-500">
               <MapPin className="h-3.5 w-3.5 text-teal-700" />
-              {resident.head_name} • {resident.village_name} ({resident.zone}) • {resident.phone}
+              {resident.head_name} &bull; {resident.village_name} ({resident.zone}) &bull; {resident.phone}
             </p>
           </div>
 
@@ -436,7 +436,7 @@ export function PatientPortalView({
                       className="h-12 w-16 rounded-lg border border-slate-200 object-cover"
                     />
                     <span className="text-xs font-bold text-emerald-800">
-                      Rx photo attached — will be sent with your next refill request.
+                      Rx photo attached &mdash; will be sent with your next refill request.
                     </span>
                   </div>
                   <button
@@ -495,7 +495,7 @@ export function PatientPortalView({
                             {med.medicine_name}
                           </h3>
                           <p className="text-[11px] font-medium text-slate-500">
-                            {med.condition} • Rx:{' '}
+                            {med.condition} &bull; Rx:{' '}
                             <span className="font-mono">{med.prescription_id}</span>
                           </p>
                         </div>
@@ -528,7 +528,7 @@ export function PatientPortalView({
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                       {activeOrder ? (
                         <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
-                          {activeOrder.package_code} • {t.statuses[activeOrder.status]}
+                          {activeOrder.package_code} &bull; {t.statuses[activeOrder.status]}
                         </span>
                       ) : (
                         <button
@@ -557,7 +557,7 @@ export function PatientPortalView({
                       )}
 
                       <span className="text-[11px] font-semibold text-slate-500">
-                        Auto-Refill ≤ 10% Enabled
+                        Auto-Refill &le; 10% Enabled
                       </span>
                     </div>
                   </div>
@@ -682,10 +682,10 @@ export function PatientPortalView({
                         <Clock className="h-3.5 w-3.5 text-teal-700" />
                         {isArrived
                           ? 'Arrived at drop-off point'
-                          : `${t.statuses[ord.status]} — ETA ~${etaHours} hrs`}
+                          : `${t.statuses[ord.status]} \u2014 ETA ~${etaHours} hrs`}
                         {assignedRoute && (
                           <span className="text-slate-400">
-                            • {assignedRoute.carrier_name}
+                            &bull; {assignedRoute.carrier_name}
                           </span>
                         )}
                       </p>
@@ -805,7 +805,7 @@ export function PatientPortalView({
                   {issueOpen && (
                     <div className="mt-3 space-y-2.5 rounded-2xl border border-amber-300 bg-amber-50/70 p-3.5">
                       <div className="text-xs font-extrabold text-amber-950">
-                        Partial Handover — Report Missing Item
+                        Partial Handover &mdash; Report Missing Item
                       </div>
                       <input
                         type="text"
@@ -896,7 +896,7 @@ export function PatientPortalView({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
                         <span>
-                          <span className="font-mono font-bold">{ord.package_code}</span> •{' '}
+                          <span className="font-mono font-bold">{ord.package_code}</span> &bull;{' '}
                           {ord.medicine_name}
                           {ord.rejection_reason && (
                             <span className="ml-1 text-[11px] font-normal">
@@ -905,7 +905,7 @@ export function PatientPortalView({
                           )}
                         </span>
                         <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-extrabold">
-                          {t.statuses[ord.status]} • {ord.escrow_status}
+                          {t.statuses[ord.status]} &bull; {ord.escrow_status}
                         </span>
                       </div>
 
@@ -937,7 +937,7 @@ export function PatientPortalView({
                           </span>
                           {ord.carrier_rating ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-900">
-                              Rated ★ {ord.carrier_rating}/5
+                              Rated &#9733; {ord.carrier_rating}/5
                             </span>
                           ) : (
                             <div className="flex items-center gap-1">
@@ -993,10 +993,10 @@ export function PatientPortalView({
                   >
                     <div>
                       <div className="font-mono font-extrabold text-slate-900">
-                        {ord.package_code} • {ord.medicine_name}
+                        {ord.package_code} &bull; {ord.medicine_name}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        {carrier} •{' '}
+                        {carrier} &bull;{' '}
                         {thread.length > 0
                           ? `Latest: "${thread[thread.length - 1].body}"`
                           : 'No messages yet'}

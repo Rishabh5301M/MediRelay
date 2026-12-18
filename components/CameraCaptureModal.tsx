@@ -186,7 +186,7 @@ export function CameraCaptureModal({
             />
             {starting && (
               <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-xs font-semibold text-slate-300">
-                Starting camera…
+                Starting camera...
               </div>
             )}
             {cameraError && (

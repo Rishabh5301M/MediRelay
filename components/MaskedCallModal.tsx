@@ -82,14 +82,14 @@ export function MaskedCallModal({
           <h3 className="mt-2 text-lg font-extrabold">{recipientLabel}</h3>
           <p className="mt-1 font-mono text-xs font-semibold text-emerald-300">
             {connected
-              ? `Connected via +1-800-RELAY • ${formatDuration(seconds)}`
-              : 'Connecting via +1-800-RELAY…'}
+              ? `Connected via +1-800-RELAY \u2022 ${formatDuration(seconds)}`
+              : 'Connecting via +1-800-RELAY...'}
           </p>
         </div>
 
         <div className="mt-4 flex items-center justify-center gap-1.5 rounded-2xl bg-white/5 px-3 py-2 text-[11px] font-medium text-slate-300">
           <ShieldCheck className="h-4 w-4 shrink-0 text-[#c8f547]" />
-          <span>Simulated Relay — Personal phone numbers hidden on both ends</span>
+          <span>Simulated Relay &mdash; Personal phone numbers hidden on both ends</span>
         </div>
 
         <div className="mt-5 flex items-center justify-center gap-3">

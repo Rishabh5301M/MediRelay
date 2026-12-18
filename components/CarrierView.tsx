@@ -137,7 +137,7 @@ export function CarrierView({
       return 'Tier 3 Senior Corridor Partner';
     }
     if (completedCount >= 1 || rel >= 0.92) {
-      return 'Tier 2 Verified Carrier — Eligible for Priority Batches';
+      return 'Tier 2 Verified Carrier \u2014 Eligible for Priority Batches';
     }
     return 'Tier 1 Verified Carrier';
   }, [carrierName, orders, routes]);
@@ -223,11 +223,11 @@ export function CarrierView({
       });
       if (res.matchedOrderCodes.length > 0) {
         setTripNotice(
-          `Trip posted (${res.route.origin_location} → ${res.route.village_name})! Auto-matched ${res.matchedOrderCodes.length} package(s): ${res.matchedOrderCodes.join(', ')}.`
+          `Trip posted (${res.route.origin_location} -> ${res.route.village_name})! Auto-matched ${res.matchedOrderCodes.length} package(s): ${res.matchedOrderCodes.join(', ')}.`
         );
       } else {
         setTripNotice(
-          `Trip posted (${res.route.origin_location} → ${res.route.village_name}, ${res.route.max_capacity} spare slots). Dispatch will auto-match new packed packages.`
+          `Trip posted (${res.route.origin_location} -> ${res.route.village_name}, ${res.route.max_capacity} spare slots). Dispatch will auto-match new packed packages.`
         );
       }
     } finally {
@@ -396,9 +396,9 @@ export function CarrierView({
           <div className="mt-4 rounded-2xl border border-slate-700 bg-slate-800/90 p-3.5 text-xs">
             <div className="font-bold text-[#c8f547]">How Handover Works:</div>
             <ol className="mt-1.5 list-inside list-decimal space-y-1 text-[11px] text-slate-100">
-              <li>Scan QR at Pharmacy → Pickup Confirmed ✓</li>
-              <li>Tap Mark Arrived at destination → alerts Receiver</li>
-              <li>Enter Receiver&apos;s 4-digit OTP → Delivered &amp; Paid ✓</li>
+              <li>Scan QR at Pharmacy &rarr; Pickup Confirmed &#10003;</li>
+              <li>Tap Mark Arrived at destination &rarr; alerts Receiver</li>
+              <li>Enter Receiver&apos;s 4-digit OTP &rarr; Delivered &amp; Paid &#10003;</li>
             </ol>
           </div>
         </section>
@@ -430,7 +430,7 @@ export function CarrierView({
                   >
                     <div>
                       <div className="font-mono font-extrabold text-slate-900">
-                        {ord.package_code} • Resident • {ord.zone}
+                        {ord.package_code} &bull; Resident &bull; {ord.zone}
                       </div>
                       <div className="text-[11px] text-slate-500">
                         {thread.length > 0
@@ -485,7 +485,7 @@ export function CarrierView({
                   <div className="mt-1.5 flex items-center gap-1 text-sm font-extrabold text-slate-900">
                     <MapPin className="h-4 w-4 text-teal-700" />
                     <span>
-                      {batch.origin} → {batch.destination}
+                      {batch.origin} &rarr; {batch.destination}
                     </span>
                   </div>
                 </div>
@@ -557,7 +557,7 @@ export function CarrierView({
                           <strong className="text-slate-900">
                             {ord.landmark_pin || getLandmarkPin(destination, ord.zone)}
                           </strong>{' '}
-                          • Batch: <span className="font-mono">{ord.batch_id}</span>
+                          &bull; Batch: <span className="font-mono">{ord.batch_id}</span>
                         </p>
 
                         {/* STEP 1: ASSIGNED -> Pickup QR Scan */}
@@ -592,12 +592,12 @@ export function CarrierView({
                           </div>
                         )}
 
-                        {/* STEP 2: PICKED_UP -> Pickup Confirmed ✓ + Mark Arrived / Call Receiver */}
+                        {/* STEP 2: PICKED_UP -> Pickup Confirmed + Mark Arrived / Call Receiver */}
                         {ord.status === 'PICKED_UP' && (
                           <div className="mt-3 space-y-2.5">
                             <div className="flex items-center gap-1.5 rounded-xl bg-emerald-100 px-3 py-2 text-xs font-bold text-emerald-900">
                               <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                              <span>Pickup Confirmed ✓</span>
+                              <span>Pickup Confirmed &#10003;</span>
                             </div>
 
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -674,7 +674,7 @@ export function CarrierView({
                                       minute: '2-digit',
                                     })
                                   : 'Now'}{' '}
-                                — Wait-Penalty Protection Active
+                                &mdash; Wait-Penalty Protection Active
                               </span>
                               {ord.delivery_otp && (
                                 <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-slate-900">
@@ -710,7 +710,7 @@ export function CarrierView({
                             <div className="rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-semibold text-teal-900">
                               Receiver confirms seal{' '}
                               <span className="font-mono font-extrabold">{sealToken}</span>{' '}
-                              matches photo → shares OTP
+                              matches photo &rarr; shares OTP
                             </div>
 
                             <div>
@@ -850,7 +850,7 @@ export function CarrierView({
                             {issueOpen && (
                               <div className="space-y-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-3.5">
                                 <div className="text-xs font-extrabold text-amber-950">
-                                  Partial Handover — Snap Contents &amp; Note Missing Item
+                                  Partial Handover &mdash; Snap Contents &amp; Note Missing Item
                                 </div>
                                 <input
                                   type="text"
@@ -916,7 +916,7 @@ export function CarrierView({
                             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-100 px-3 py-2 text-xs font-extrabold text-emerald-900">
                               <span className="inline-flex items-center gap-1.5">
                                 <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                                Delivered &amp; Paid ✓
+                                Delivered &amp; Paid &#10003;
                                 {ord.handover_mode && (
                                   <span className="font-semibold text-emerald-800">
                                     ({ord.handover_mode})
@@ -938,7 +938,7 @@ export function CarrierView({
                               <UserCheck className="h-3.5 w-3.5" />
                               <span>
                                 {ord.receiver_punctual
-                                  ? 'Tagged: Receiver Punctual / Responsive ✓'
+                                  ? 'Tagged: Receiver Punctual / Responsive \u2713'
                                   : 'Tag Receiver: Punctual / Responsive'}
                               </span>
                             </button>
@@ -947,7 +947,7 @@ export function CarrierView({
 
                         {ord.status === 'DELIVERED_WITH_ISSUE' && (
                           <div className="mt-2.5 flex items-center justify-between rounded-xl bg-amber-100 px-3 py-2 text-xs font-extrabold text-amber-950">
-                            <span>Partial Handover Logged • Admin Refund Review</span>
+                            <span>Partial Handover Logged &bull; Admin Refund Review</span>
                             <span>Escrow {ord.escrow_status}</span>
                           </div>
                         )}
@@ -1000,7 +1000,7 @@ export function CarrierView({
         key={callOrder?.id ?? 'closed'}
         isOpen={callOrder !== null}
         order={callOrder}
-        recipientLabel={callOrder ? `Resident • ${callOrder.zone}` : 'Resident'}
+        recipientLabel={callOrder ? `Resident \u2022 ${callOrder.zone}` : 'Resident'}
         onClose={() => setCallOrderId(null)}
         onSendQuickMessageInstead={async () => {
           if (!callOrder) return;

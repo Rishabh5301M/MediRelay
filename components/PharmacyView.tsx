@@ -204,8 +204,8 @@ export function PharmacyView({
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-slate-600">
-                        {hh?.head_name ?? 'Resident'} • {hh?.village_name ?? 'Pine Valley'} (
-                        {ord.zone}) •{' '}
+                        {hh?.head_name ?? 'Resident'} &bull; {hh?.village_name ?? 'Pine Valley'} (
+                        {ord.zone}) &bull;{' '}
                         <span className="font-bold text-indigo-700">
                           {ord.prescription_source}
                         </span>
@@ -224,7 +224,7 @@ export function PharmacyView({
                         type="button"
                         onClick={() =>
                           setPreviewPhoto({
-                            title: `${ord.package_code} — Patient Prescription (Rx)`,
+                            title: `${ord.package_code} \u2014 Patient Prescription (Rx)`,
                             url: rxPhoto,
                           })
                         }
@@ -246,7 +246,7 @@ export function PharmacyView({
                           type="button"
                           onClick={() =>
                             setPreviewPhoto({
-                              title: `${ord.package_code} — Patient Prescription (Rx)`,
+                              title: `${ord.package_code} \u2014 Patient Prescription (Rx)`,
                               url: rxPhoto,
                             })
                           }
@@ -313,7 +313,7 @@ export function PharmacyView({
                           <span className="mr-1.5 text-slate-400 line-through">
                             ${pricing.brandedPrice.toFixed(2)}
                           </span>
-                          ${pricing.genericPrice.toFixed(2)} • {t.pharmacy.savingsLabel}: $
+                          ${pricing.genericPrice.toFixed(2)} &bull; {t.pharmacy.savingsLabel}: $
                           {pricing.savings.toFixed(2)}
                         </span>
                       ) : (
@@ -351,7 +351,7 @@ export function PharmacyView({
                       />
                       <span className="text-[11px] text-slate-500">
                         {uploadedSealPhoto
-                          ? 'Compressed 720px bag photo attached — patient will inspect this on arrival.'
+                          ? 'Compressed 720px bag photo attached \u2014 patient will inspect this on arrival.'
                           : 'Optional: click Open Camera to snap in-app photo, or use verified demo pouch.'}
                       </span>
                     </div>
@@ -387,7 +387,7 @@ export function PharmacyView({
         <div className="mb-3 flex items-center justify-between">
           <div>
             <h3 className="text-sm font-extrabold text-slate-900">
-              Active Sealed Shelf — Awaiting Pickup ({activeSealedShelf.length})
+              Active Sealed Shelf &mdash; Awaiting Pickup ({activeSealedShelf.length})
             </h3>
             <p className="text-[11px] text-slate-500">
               Hand package only to the assigned carrier listed below after QR scan.
@@ -397,7 +397,7 @@ export function PharmacyView({
 
         {activeSealedShelf.length === 0 ? (
           <p className="rounded-2xl bg-slate-50 p-4 text-xs text-slate-500">
-            Active shelf is clear — all sealed packages have been picked up.
+            Active shelf is clear &mdash; all sealed packages have been picked up.
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -430,7 +430,7 @@ export function PharmacyView({
                         </span>
                       </div>
                       <div className="mt-0.5 font-semibold text-slate-800">
-                        {hh?.village_name ?? 'Pine Valley'} • {ord.zone}
+                        {hh?.village_name ?? 'Pine Valley'} &bull; {ord.zone}
                       </div>
                       <div className="mt-1 flex items-center gap-1 text-[11px] font-bold text-teal-900">
                         <Truck className="h-3 w-3 shrink-0" />
@@ -493,9 +493,9 @@ export function PharmacyView({
                       <span className="font-mono font-bold text-slate-900">
                         {ord.package_code}
                       </span>{' '}
-                      • {ord.medicine_name}{' '}
+                      &bull; {ord.medicine_name}{' '}
                       {route && (
-                        <span className="text-slate-500">• {route.carrier_name}</span>
+                        <span className="text-slate-500">&bull; {route.carrier_name}</span>
                       )}
                       {ord.issue_note && (
                         <span className="ml-2 font-bold text-amber-800">
@@ -591,7 +591,7 @@ export function PharmacyView({
                 {printableOrder.package_code}
               </div>
               <div className="text-xs font-bold text-slate-700">
-                {householdById.get(printableOrder.household_id)?.village_name ?? 'Pine Valley'} •{' '}
+                {householdById.get(printableOrder.household_id)?.village_name ?? 'Pine Valley'} &bull;{' '}
                 {printableOrder.zone}
               </div>
 
@@ -606,7 +606,7 @@ export function PharmacyView({
                 {printableOrder.qr_seal_token}
               </div>
               <div className="mt-1 text-[10px] text-slate-500">
-                Metro Central Partner Pharmacy • Do Not Open During Transit
+                Metro Central Partner Pharmacy &bull; Do Not Open During Transit
               </div>
             </div>
 
